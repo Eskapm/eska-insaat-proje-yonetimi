@@ -3,10 +3,19 @@ import 'package:provider/provider.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../auth/auth_state.dart';
+import '../budget/budget_screen.dart';
+import '../customers/customers_screen.dart';
 import '../dashboard/dashboard_screen.dart';
+import '../invoices/invoices_screen.dart';
 import '../placeholder/placeholder_screen.dart';
 import '../progress_payments/progress_payments_screen.dart';
 import '../projects/projects_screen.dart';
+import '../reports/reports_screen.dart';
+import '../site_diary/site_diary_screen.dart';
+import '../subcontractors/subcontractors_screen.dart';
+import '../tasks/tasks_screen.dart';
+import '../timesheets/timesheets_screen.dart';
+import '../transactions/transactions_screen.dart';
 import 'nav_items.dart';
 
 class AppShell extends StatefulWidget {
@@ -27,6 +36,24 @@ class _AppShellState extends State<AppShell> {
         return const ProjectsScreen();
       case 'Hakediş':
         return const ProgressPaymentsScreen();
+      case 'Müşteriler':
+        return const CustomersScreen();
+      case 'Taşeronlar':
+        return const SubcontractorsScreen();
+      case 'İşlemler':
+        return const TransactionsScreen();
+      case 'Puantaj':
+        return const TimesheetsScreen();
+      case 'Şantiye Defteri':
+        return const SiteDiaryScreen();
+      case 'Faturalar':
+        return const InvoicesScreen();
+      case 'Bütçe':
+        return const BudgetScreen();
+      case 'İş Programı':
+        return const TasksScreen();
+      case 'Raporlar':
+        return const ReportsScreen();
       default:
         return PlaceholderScreen(title: navItems[index].label);
     }

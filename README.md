@@ -41,8 +41,9 @@ flutter run --dart-define=API_BASE_URL=http://192.168.1.10:5000
 
 ## Durum
 
-Temel iskelet hazır: kimlik doğrulama (davet kodlu kayıt + giriş), sol menü
-kabuğu, gösterge paneli ve Projeler modülü uçtan uca çalışır durumda.
-Diğer modüller (Müşteriler, Taşeronlar, İşlemler, Hakediş, Puantaj, Şantiye
-Defteri, Faturalar, Bütçe, Raporlar, İş Programı) sunucu tarafında tam CRUD
-API'leri olarak hazır; istemci ekranları kademeli olarak eklenecek.
+Tüm modüller uçtan uca çalışır durumda: kimlik doğrulama (davet kodlu kayıt +
+giriş), sol menü kabuğu, gösterge paneli, Projeler, Müşteriler, Taşeronlar,
+İşlemler, Hakediş, Puantaj, Şantiye Defteri, Faturalar, Bütçe, İş Programı ve
+Raporlar. Hakediş hesaplamaları (brüt tutar, avans kesintisi, net ödeme) ve
+Raporlar ekranındaki vergi özetleri sunucu tarafında yeniden hesaplanır;
+istemci yalnızca önizleme/gösterim amaçlı aynı formülleri kullanır.
