@@ -1,0 +1,60 @@
+name: Windows istemci derlemesi
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "client/**"
+      - "installer/**"
+      - ".github/workflows/build-windows.yml"
+  workflow_dispatch: {}
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Windows masaüstü desteğini etkinleştir
+        run: flutter config --enable-windows-desktop
+
+      - name: Bağımlılıkları yükle
+        working-directory: client
+        run: flutter pub get
+
+      - name: Release derlemesi
+        working-directory: client
+        run: flutter build windows --release
+
+      - name: Derlemeyi zip'le
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "client/build/windows/x64/runner/Release/*" -DestinationPath "EskaYapi-Windows.zip"
+
+      - name: Zip dosyasını yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: EskaYapi-Windows-zip
+          path: EskaYapi-Windows.zip
+
+      - name: Inno Setup kur
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+        continue-on-error: true
+
+      - name: Kurulum dosyasını (.exe) oluştur
+        shell: pwsh
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "installer\eska_yapi.iss"
+        continue-on-error: true
+
+      - name: Kurulum dosyasını yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: EskaYapiKurulum-exe
+          path: installer/output/EskaYapiKurulum.exe
+          if-no-files-found: ignore
