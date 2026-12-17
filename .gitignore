@@ -1,0 +1,31 @@
+# Node / server
+server/node_modules/
+server/dist/
+server/drizzle/
+server/.env
+server/.env.*
+!server/.env.example
+*.log
+
+# Flutter / client
+client/.dart_tool/
+client/.flutter-plugins-dependencies
+client/build/
+client/.packages
+client/.pub-cache/
+client/.pub/
+client/*.iml
+client/android/.gradle/
+client/android/local.properties
+client/ios/Pods/
+client/ios/.symlinks/
+client/ios/Flutter/Flutter.framework
+client/ios/Flutter/Flutter.podspec
+client/windows/flutter/ephemeral/
+client/linux/flutter/ephemeral/
+client/macos/Flutter/ephemeral/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
