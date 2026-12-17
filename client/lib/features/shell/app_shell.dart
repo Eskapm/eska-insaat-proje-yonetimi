@@ -5,6 +5,7 @@ import '../../core/theme/app_theme.dart';
 import '../auth/auth_state.dart';
 import '../dashboard/dashboard_screen.dart';
 import '../placeholder/placeholder_screen.dart';
+import '../progress_payments/progress_payments_screen.dart';
 import '../projects/projects_screen.dart';
 import 'nav_items.dart';
 
@@ -24,6 +25,8 @@ class _AppShellState extends State<AppShell> {
         return const DashboardScreen();
       case 'Projeler':
         return const ProjectsScreen();
+      case 'Hakediş':
+        return const ProgressPaymentsScreen();
       default:
         return PlaceholderScreen(title: navItems[index].label);
     }
