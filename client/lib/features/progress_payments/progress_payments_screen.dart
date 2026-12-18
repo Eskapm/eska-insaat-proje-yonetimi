@@ -59,6 +59,20 @@ class _ProgressPaymentsScreenState extends State<ProgressPaymentsScreen> {
 
   void _reload() => setState(() => _future = _load());
 
+  Future<void> _approve(ProgressPayment p) async {
+    try {
+      await _paymentRepo.approve(p.id);
+      _reload();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Hakediş onaylandı ve tahsilat işlemi oluşturuldu')),
+        );
+      }
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
   Future<void> _createPayment(_ScreenData data) async {
     if (data.projects.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -188,6 +202,19 @@ class _ProgressPaymentsScreenState extends State<ProgressPaymentsScreen> {
                                           style: TextStyle(color: _statusColor(p.status), fontSize: 12, fontWeight: FontWeight.w600),
                                         ),
                                       ),
+                                      if (isStaff && !p.isApproved) ...[
+                                        const SizedBox(width: 8),
+                                        OutlinedButton.icon(
+                                          onPressed: () => _approve(p),
+                                          icon: const Icon(Icons.check_circle_outline, size: 16),
+                                          label: const Text('Onayla'),
+                                          style: OutlinedButton.styleFrom(
+                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                            minimumSize: Size.zero,
+                                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                          ),
+                                        ),
+                                      ],
                                     ],
                                   ),
                                   const SizedBox(height: 2),

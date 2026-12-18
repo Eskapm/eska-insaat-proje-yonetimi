@@ -32,6 +32,7 @@ const progressPaymentInputSchema = insertProgressPaymentSchema.omit({
   advanceDeduction: true,
   netPayment: true,
   receivedAmount: true,
+  linkedTransactionId: true,
 });
 
 async function buildProgressPaymentValues(
@@ -75,6 +76,61 @@ async function buildProgressPaymentValues(
     netPayment: result.netPayment.toFixed(2),
     receivedAmount: result.receivedAmount.toFixed(2),
   } as InsertProgressPayment;
+}
+
+// Hakediş tahsilatlarını güncelle (linkedProgressPaymentId'ye bağlı gelir işlemlerinden) —
+// bir hakedişe bağlanan gelir işlemleri (onay ile veya elle) her oluşturulduğunda/
+// güncellendiğinde/silindiğinde hakedişin receivedAmount/status alanları otomatik yeniden hesaplanır.
+async function updateProgressPaymentFromLinkedTransactions(progressPaymentId: string) {
+  try {
+    const payment = await storage.getProgressPayment(progressPaymentId);
+    if (!payment) return;
+
+    const allTransactions = await storage.getTransactions();
+    const linkedIncomes = allTransactions.filter(
+      (t) => t.linkedProgressPaymentId === progressPaymentId && t.type === "Gelir",
+    );
+    const totalReceived = linkedIncomes.reduce((sum, t) => sum + parseFloat((t.amount as string) || "0"), 0);
+    const netPayment = parseFloat((payment.netPayment as string) || (payment.amount as string) || "0");
+
+    let status: "Bekliyor" | "Kısmi Ödendi" | "Ödendi";
+    if (totalReceived <= 0) {
+      status = "Bekliyor";
+    } else if (totalReceived >= netPayment) {
+      status = "Ödendi";
+    } else {
+      status = "Kısmi Ödendi";
+    }
+
+    await storage.updateProgressPayment(progressPaymentId, {
+      receivedAmount: totalReceived.toFixed(2),
+      status,
+    });
+  } catch (error) {
+    console.error("Hakediş tahsilat güncellemesi hatası:", error);
+  }
+}
+
+function normalizeDiaryDate(date: string | Date): string {
+  return typeof date === "string" ? date.split("T")[0] : date.toISOString().slice(0, 10);
+}
+
+// Puantaj kaydı eklendiğinde/değiştiğinde/silindiğinde o proje+tarihe ait şantiye defteri
+// girişinin toplam işçi sayısı ve toplam saat alanlarını otomatik yeniden hesaplar.
+async function updateSiteDiaryFromTimesheets(projectId: string, date: string | Date) {
+  try {
+    const normalizedDate = normalizeDiaryDate(date);
+    const entry = await storage.getSiteDiaryByProjectAndDate(projectId, normalizedDate);
+    if (!entry) return;
+    const totalWorkers = await storage.getTimesheetWorkerCount(projectId, normalizedDate);
+    const totalHours = await storage.getTimesheetTotalHours(projectId, normalizedDate);
+    await storage.updateSiteDiaryEntry(entry.id, {
+      totalWorkers: totalWorkers || 0,
+      totalHours: totalHours || "0",
+    });
+  } catch (error) {
+    console.error("Şantiye defteri güncellenirken hata:", error);
+  }
 }
 
 // Authentication middleware - Giriş yapmayan kullanıcıları engeller
@@ -321,12 +377,62 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/transactions", requireStaff, async (req, res) => {
     try {
       const validatedData = insertTransactionSchema.parse(req.body);
+
+      // Fatura numarası mükerrer kontrolü
+      if (validatedData.invoiceNumber) {
+        const existingTransaction = await storage.getTransactionByInvoiceNumber(validatedData.invoiceNumber);
+        if (existingTransaction) {
+          return res.status(409).send("Bu fatura numarası ile zaten bir işlem kaydı bulunmaktadır.");
+        }
+        const existingInvoice = await storage.getInvoiceByNumber(validatedData.invoiceNumber);
+        if (existingInvoice) {
+          return res.status(409).send("Bu fatura numarası ile zaten bir fatura kaydı bulunmaktadır.");
+        }
+      }
+
       const transaction = await storage.createTransaction(validatedData);
+
+      // Fatura numarası varsa faturalara da otomatik ekle
+      if (validatedData.invoiceNumber && validatedData.projectId) {
+        try {
+          const invoiceType = validatedData.type === "Gelir" ? "Satış" : "Alış";
+          const amount = parseFloat(validatedData.amount as string);
+          const taxRate = 20; // Varsayılan KDV oranı
+          const subtotal = amount / (1 + taxRate / 100);
+          const taxAmount = amount - subtotal;
+
+          await storage.createInvoice({
+            invoiceNumber: validatedData.invoiceNumber,
+            type: invoiceType,
+            projectId: validatedData.projectId,
+            customerId: validatedData.customerId || null,
+            subcontractorId: validatedData.subcontractorId || null,
+            date: validatedData.date,
+            subtotal: subtotal.toFixed(2),
+            taxRate: taxRate.toString(),
+            taxAmount: taxAmount.toFixed(2),
+            total: amount.toFixed(2),
+            status: "Ödendi",
+            paidAmount: amount.toFixed(2),
+            description: validatedData.description,
+          });
+        } catch (invoiceError) {
+          // Fatura oluşturma hatası işlemi etkilemesin
+          console.error("Fatura otomatik oluşturulamadı:", invoiceError);
+        }
+      }
+
+      // Hakedişe bağlı gelir ise hakediş tahsilatını güncelle
+      if (validatedData.linkedProgressPaymentId && validatedData.type === "Gelir") {
+        await updateProgressPaymentFromLinkedTransactions(validatedData.linkedProgressPaymentId);
+      }
+
       res.status(201).json(transaction);
     } catch (error: any) {
       if (error instanceof ZodError) {
         return res.status(400).send(error.message || "Geçersiz işlem verisi");
       }
+      console.error("Transaction create error:", error);
       res.status(500).send("İşlem oluşturulurken hata oluştu");
     }
   });
@@ -334,25 +440,107 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.patch("/api/transactions/:id", requireStaff, async (req, res) => {
     try {
       const validatedData = insertTransactionSchema.partial().parse(req.body);
+      const currentTransaction = await storage.getTransaction(req.params.id);
+      if (!currentTransaction) {
+        return res.status(404).send("İşlem bulunamadı");
+      }
+
+      // Fatura numarası mükerrer kontrolü - sadece fatura numarası DEĞİŞİYORSA kontrol et
+      const isNewInvoiceNumber =
+        !!validatedData.invoiceNumber &&
+        (!currentTransaction.invoiceNumber || currentTransaction.invoiceNumber !== validatedData.invoiceNumber);
+
+      if (isNewInvoiceNumber) {
+        const existingTransaction = await storage.getTransactionByInvoiceNumber(
+          validatedData.invoiceNumber!,
+          req.params.id,
+        );
+        if (existingTransaction) {
+          return res.status(409).send("Bu fatura numarası ile zaten bir işlem kaydı bulunmaktadır.");
+        }
+        const existingInvoice = await storage.getInvoiceByNumber(validatedData.invoiceNumber!);
+        if (existingInvoice) {
+          return res.status(409).send("Bu fatura numarası ile zaten bir fatura kaydı bulunmaktadır.");
+        }
+      }
+
       const transaction = await storage.updateTransaction(req.params.id, validatedData);
       if (!transaction) {
         return res.status(404).send("İşlem bulunamadı");
       }
+
+      // Yeni fatura numarası eklendiyse faturayı otomatik oluştur
+      if (isNewInvoiceNumber && transaction.projectId) {
+        try {
+          const invoiceType = transaction.type === "Gelir" ? "Satış" : "Alış";
+          const amount = parseFloat(transaction.amount as string);
+          const taxRate = 20;
+          const subtotal = amount / (1 + taxRate / 100);
+          const taxAmount = amount - subtotal;
+
+          await storage.createInvoice({
+            invoiceNumber: transaction.invoiceNumber!,
+            type: invoiceType,
+            projectId: transaction.projectId,
+            customerId: transaction.customerId || null,
+            subcontractorId: transaction.subcontractorId || null,
+            date: transaction.date,
+            subtotal: subtotal.toFixed(2),
+            taxRate: taxRate.toString(),
+            taxAmount: taxAmount.toFixed(2),
+            total: amount.toFixed(2),
+            status: "Ödendi",
+            paidAmount: amount.toFixed(2),
+            description: transaction.description,
+          });
+        } catch (invoiceError) {
+          console.error("Fatura otomatik oluşturulamadı:", invoiceError);
+        }
+      }
+
+      // Hakedişe bağlı gelir güncellemesi - eski ve yeni hakediş için güncelle
+      if (transaction.type === "Gelir") {
+        if (currentTransaction.linkedProgressPaymentId) {
+          await updateProgressPaymentFromLinkedTransactions(currentTransaction.linkedProgressPaymentId);
+        }
+        if (
+          transaction.linkedProgressPaymentId &&
+          transaction.linkedProgressPaymentId !== currentTransaction.linkedProgressPaymentId
+        ) {
+          await updateProgressPaymentFromLinkedTransactions(transaction.linkedProgressPaymentId);
+        }
+      }
+
       res.json(transaction);
     } catch (error: any) {
       if (error instanceof ZodError) {
         return res.status(400).send(error.message || "Geçersiz işlem verisi");
       }
+      console.error("Transaction update error:", error);
       res.status(500).send("İşlem güncellenirken hata oluştu");
     }
   });
 
   app.delete("/api/transactions/:id", requireStaff, async (req, res) => {
     try {
+      const transaction = await storage.getTransaction(req.params.id);
+      if (!transaction) {
+        return res.status(404).send("İşlem bulunamadı");
+      }
+
+      const linkedProgressPaymentId = transaction.linkedProgressPaymentId;
+      const transactionType = transaction.type;
+
       const success = await storage.deleteTransaction(req.params.id);
       if (!success) {
         return res.status(404).send("İşlem bulunamadı");
       }
+
+      // Hakedişe bağlı gelir silindiyse hakediş tahsilatını güncelle
+      if (linkedProgressPaymentId && transactionType === "Gelir") {
+        await updateProgressPaymentFromLinkedTransactions(linkedProgressPaymentId);
+      }
+
       res.sendStatus(204);
     } catch (error) {
       res.status(500).send("İşlem silinirken hata oluştu");
@@ -434,6 +622,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const validatedData = insertTimesheetSchema.parse(req.body);
       const timesheet = await storage.createTimesheet(validatedData);
+
+      // Şantiye defterindeki toplam işçi/saat alanlarını otomatik güncelle
+      await updateSiteDiaryFromTimesheets(validatedData.projectId, validatedData.date);
+
       res.status(201).json(timesheet);
     } catch (error: any) {
       if (error instanceof ZodError) {
@@ -445,11 +637,24 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.patch("/api/timesheets/:id", requireStaff, async (req, res) => {
     try {
+      const originalTimesheet = await storage.getTimesheet(req.params.id);
+
       const validatedData = insertTimesheetSchema.partial().parse(req.body);
       const timesheet = await storage.updateTimesheet(req.params.id, validatedData);
       if (!timesheet) {
         return res.status(404).send("Puantaj kaydı bulunamadı");
       }
+
+      await updateSiteDiaryFromTimesheets(timesheet.projectId, timesheet.date);
+
+      // Proje veya tarih değiştiyse eski proje/tarihin şantiye defterini de güncelle
+      if (
+        originalTimesheet &&
+        (originalTimesheet.projectId !== timesheet.projectId || originalTimesheet.date !== timesheet.date)
+      ) {
+        await updateSiteDiaryFromTimesheets(originalTimesheet.projectId, originalTimesheet.date);
+      }
+
       res.json(timesheet);
     } catch (error: any) {
       if (error instanceof ZodError) {
@@ -461,10 +666,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.delete("/api/timesheets/:id", requireStaff, async (req, res) => {
     try {
+      const timesheet = await storage.getTimesheet(req.params.id);
+
       const success = await storage.deleteTimesheet(req.params.id);
       if (!success) {
         return res.status(404).send("Puantaj kaydı bulunamadı");
       }
+
+      if (timesheet) {
+        await updateSiteDiaryFromTimesheets(timesheet.projectId, timesheet.date);
+      }
+
       res.sendStatus(204);
     } catch (error) {
       res.status(500).send("Puantaj kaydı silinirken hata oluştu");
@@ -489,7 +701,46 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/invoices", requireStaff, async (req, res) => {
     try {
       const validatedData = insertInvoiceSchema.parse(req.body);
+
+      // Fatura numarası mükerrer kontrolü
+      const existingInvoice = await storage.getInvoiceByNumber(validatedData.invoiceNumber);
+      if (existingInvoice) {
+        return res.status(409).send("Bu fatura numarası ile zaten bir fatura kaydı bulunmaktadır.");
+      }
+      const existingTransaction = await storage.getTransactionByInvoiceNumber(validatedData.invoiceNumber);
+      if (existingTransaction) {
+        return res.status(409).send("Bu fatura numarası ile zaten bir işlem kaydı bulunmaktadır.");
+      }
+
       const invoice = await storage.createInvoice(validatedData);
+
+      // Fatura oluşturulduğunda işlem kaydına da otomatik ekle
+      if (validatedData.projectId) {
+        try {
+          const transactionType = validatedData.type === "Satış" ? "Gelir" : "Gider";
+          const incomeKind = validatedData.type === "Satış" ? "Hakediş Ödemesi" : null;
+          const expenseKind = validatedData.type === "Alış" ? "Malzeme Alımı" : null;
+
+          await storage.createTransaction({
+            projectId: validatedData.projectId,
+            type: transactionType,
+            amount: validatedData.total,
+            date: validatedData.date,
+            description: validatedData.description || `Fatura: ${validatedData.invoiceNumber}`,
+            invoiceNumber: validatedData.invoiceNumber,
+            customerId: validatedData.customerId || null,
+            subcontractorId: validatedData.subcontractorId || null,
+            incomeKind,
+            expenseKind,
+            isGrubu: validatedData.type === "Alış" ? "Kaba İmalat" : "Genel Giderler ve Endirekt Giderler",
+            rayicGrubu: validatedData.type === "Alış" ? "Malzeme" : "Genel Giderler ve Endirekt Giderler",
+          });
+        } catch (transactionError) {
+          // İşlem oluşturma hatası faturayı etkilemesin
+          console.error("İşlem otomatik oluşturulamadı:", transactionError);
+        }
+      }
+
       res.status(201).json(invoice);
     } catch (error: any) {
       if (error instanceof ZodError) {
@@ -504,6 +755,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.patch("/api/invoices/:id", requireStaff, async (req, res) => {
     try {
       const validatedData = insertInvoiceSchema.partial().parse(req.body);
+
+      // Fatura numarası mükerrer kontrolü - sadece fatura numarası DEĞİŞİYORSA kontrol et
+      if (validatedData.invoiceNumber) {
+        const currentInvoice = await storage.getInvoice(req.params.id);
+        if (currentInvoice && currentInvoice.invoiceNumber !== validatedData.invoiceNumber) {
+          const existingInvoice = await storage.getInvoiceByNumber(validatedData.invoiceNumber, req.params.id);
+          if (existingInvoice) {
+            return res.status(409).send("Bu fatura numarası ile zaten bir fatura kaydı bulunmaktadır.");
+          }
+          const existingTransaction = await storage.getTransactionByInvoiceNumber(validatedData.invoiceNumber);
+          if (existingTransaction) {
+            return res.status(409).send("Bu fatura numarası ile zaten bir işlem kaydı bulunmaktadır.");
+          }
+        }
+      }
+
       const invoice = await storage.updateInvoice(req.params.id, validatedData);
       if (!invoice) {
         return res.status(404).send("Fatura bulunamadı");
@@ -677,6 +944,56 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).send("Geçersiz proje");
       }
       res.status(500).send("Hakediş güncellenirken hata oluştu");
+    }
+  });
+
+  // Hakediş onaylandığında müşteriye otomatik tahsilat (Gelir) işlemi oluşturur
+  app.post("/api/progress-payments/:id/approve", requireStaff, async (req, res) => {
+    try {
+      const payment = await storage.getProgressPayment(req.params.id);
+      if (!payment) {
+        return res.status(404).send("Hakediş bulunamadı");
+      }
+
+      if (payment.linkedTransactionId) {
+        return res.status(400).send("Bu hakediş için zaten bir tahsilat işlemi oluşturulmuş");
+      }
+
+      const project = await storage.getProject(payment.projectId);
+      if (!project) {
+        return res.status(404).send("Proje bulunamadı");
+      }
+
+      const customerId = payment.customerId || project.customerId;
+      if (!customerId) {
+        return res.status(400).send("Hakedişi onaylamak için müşteri seçilmeli veya proje müşterisi tanımlı olmalıdır");
+      }
+
+      const netPayment = parseFloat((payment.netPayment as string) || (payment.amount as string) || "0");
+
+      const transaction = await storage.createTransaction({
+        projectId: payment.projectId,
+        date: payment.date,
+        type: "Gelir",
+        amount: netPayment.toFixed(2),
+        incomeKind: "Hakediş Ödemesi",
+        customerId,
+        linkedProgressPaymentId: payment.id,
+        description: `${payment.paymentNumber}. Hakediş - ${payment.description}`,
+        isGrubu: "Genel Giderler ve Endirekt Giderler",
+        rayicGrubu: "Genel Giderler ve Endirekt Giderler",
+      });
+
+      const updatedPayment = await storage.updateProgressPayment(payment.id, {
+        linkedTransactionId: transaction.id,
+        status: "Ödendi",
+        receivedAmount: netPayment.toFixed(2),
+      });
+
+      res.json({ payment: updatedPayment, transaction });
+    } catch (error: any) {
+      console.error("Progress payment approval error:", error);
+      res.status(500).send("Hakediş onaylanırken hata oluştu");
     }
   });
 

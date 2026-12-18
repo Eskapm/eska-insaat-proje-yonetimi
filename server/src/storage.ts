@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, ne, sum } from "drizzle-orm";
 import { db, pool } from "./db";
 import {
   type User,
@@ -79,6 +79,7 @@ export interface IStorage {
   // Transaction methods
   getTransactions(): Promise<Transaction[]>;
   getTransaction(id: string): Promise<Transaction | undefined>;
+  getTransactionByInvoiceNumber(invoiceNumber: string, excludeId?: string): Promise<Transaction | undefined>;
   createTransaction(transaction: InsertTransaction): Promise<Transaction>;
   updateTransaction(id: string, transaction: Partial<InsertTransaction>): Promise<Transaction | undefined>;
   deleteTransaction(id: string): Promise<boolean>;
@@ -86,6 +87,7 @@ export interface IStorage {
   // Site Diary methods
   getSiteDiaryEntries(): Promise<SiteDiary[]>;
   getSiteDiaryEntry(id: string): Promise<SiteDiary | undefined>;
+  getSiteDiaryByProjectAndDate(projectId: string, date: string): Promise<SiteDiary | undefined>;
   createSiteDiaryEntry(entry: InsertSiteDiary): Promise<SiteDiary>;
   updateSiteDiaryEntry(id: string, entry: Partial<InsertSiteDiary>): Promise<SiteDiary | undefined>;
   deleteSiteDiaryEntry(id: string): Promise<boolean>;
@@ -93,6 +95,8 @@ export interface IStorage {
   // Timesheet methods
   getTimesheets(): Promise<Timesheet[]>;
   getTimesheet(id: string): Promise<Timesheet | undefined>;
+  getTimesheetWorkerCount(projectId: string, date: string): Promise<number>;
+  getTimesheetTotalHours(projectId: string, date: string): Promise<string>;
   createTimesheet(timesheet: InsertTimesheet): Promise<Timesheet>;
   updateTimesheet(id: string, timesheet: Partial<InsertTimesheet>): Promise<Timesheet | undefined>;
   deleteTimesheet(id: string): Promise<boolean>;
@@ -100,6 +104,7 @@ export interface IStorage {
   // Invoice methods
   getInvoices(): Promise<Invoice[]>;
   getInvoice(id: string): Promise<Invoice | undefined>;
+  getInvoiceByNumber(invoiceNumber: string, excludeId?: string): Promise<Invoice | undefined>;
   createInvoice(invoice: InsertInvoice): Promise<Invoice>;
   updateInvoice(id: string, invoice: Partial<InsertInvoice>): Promise<Invoice | undefined>;
   deleteInvoice(id: string): Promise<boolean>;
@@ -264,6 +269,15 @@ export class DatabaseStorage implements IStorage {
     return transaction;
   }
 
+  async getTransactionByInvoiceNumber(invoiceNumber: string, excludeId?: string): Promise<Transaction | undefined> {
+    const conditions = [eq(transactions.invoiceNumber, invoiceNumber)];
+    if (excludeId) {
+      conditions.push(ne(transactions.id, excludeId));
+    }
+    const [transaction] = await db.select().from(transactions).where(and(...conditions)).limit(1);
+    return transaction;
+  }
+
   async createTransaction(transaction: InsertTransaction): Promise<Transaction> {
     const [newTransaction] = await db.insert(transactions).values(transaction).returning();
     return newTransaction;
@@ -286,6 +300,15 @@ export class DatabaseStorage implements IStorage {
 
   async getSiteDiaryEntry(id: string): Promise<SiteDiary | undefined> {
     const [entry] = await db.select().from(siteDiary).where(eq(siteDiary.id, id)).limit(1);
+    return entry;
+  }
+
+  async getSiteDiaryByProjectAndDate(projectId: string, date: string): Promise<SiteDiary | undefined> {
+    const [entry] = await db
+      .select()
+      .from(siteDiary)
+      .where(and(eq(siteDiary.projectId, projectId), eq(siteDiary.date, date)))
+      .limit(1);
     return entry;
   }
 
@@ -314,6 +337,22 @@ export class DatabaseStorage implements IStorage {
     return timesheet;
   }
 
+  async getTimesheetWorkerCount(projectId: string, date: string): Promise<number> {
+    const result = await db
+      .select({ total: sum(timesheets.workerCount) })
+      .from(timesheets)
+      .where(and(eq(timesheets.projectId, projectId), eq(timesheets.date, date)));
+    return Number(result[0]?.total || 0);
+  }
+
+  async getTimesheetTotalHours(projectId: string, date: string): Promise<string> {
+    const result = await db
+      .select({ total: sum(timesheets.hours) })
+      .from(timesheets)
+      .where(and(eq(timesheets.projectId, projectId), eq(timesheets.date, date)));
+    return result[0]?.total || "0";
+  }
+
   async createTimesheet(timesheet: InsertTimesheet): Promise<Timesheet> {
     const [newTimesheet] = await db.insert(timesheets).values(timesheet).returning();
     return newTimesheet;
@@ -336,6 +375,15 @@ export class DatabaseStorage implements IStorage {
 
   async getInvoice(id: string): Promise<Invoice | undefined> {
     const [invoice] = await db.select().from(invoices).where(eq(invoices.id, id)).limit(1);
+    return invoice;
+  }
+
+  async getInvoiceByNumber(invoiceNumber: string, excludeId?: string): Promise<Invoice | undefined> {
+    const conditions = [eq(invoices.invoiceNumber, invoiceNumber)];
+    if (excludeId) {
+      conditions.push(ne(invoices.id, excludeId));
+    }
+    const [invoice] = await db.select().from(invoices).where(and(...conditions)).limit(1);
     return invoice;
   }
 

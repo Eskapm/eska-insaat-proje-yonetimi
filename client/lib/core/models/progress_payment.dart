@@ -14,6 +14,8 @@ class ProgressPayment {
   final String? netPayment;
   final String receivedAmount;
   final String status;
+  final String? customerId;
+  final String? linkedTransactionId;
   final String? dueDate;
   final String? notes;
   final DateTime? createdAt;
@@ -34,6 +36,8 @@ class ProgressPayment {
     this.netPayment,
     this.receivedAmount = '0',
     this.status = 'Bekliyor',
+    this.customerId,
+    this.linkedTransactionId,
     this.dueDate,
     this.notes,
     this.createdAt,
@@ -44,6 +48,7 @@ class ProgressPayment {
   double get receivedAmountValue => double.tryParse(receivedAmount) ?? 0;
   double get advanceDeductionValue => double.tryParse(advanceDeduction ?? '0') ?? 0;
   double get balanceValue => netPaymentValue - receivedAmountValue;
+  bool get isApproved => linkedTransactionId != null;
 
   factory ProgressPayment.fromJson(Map<String, dynamic> json) => ProgressPayment(
         id: json['id'] as String,
@@ -61,6 +66,8 @@ class ProgressPayment {
         netPayment: json['netPayment'] as String?,
         receivedAmount: (json['receivedAmount'] as String?) ?? '0',
         status: json['status'] as String? ?? 'Bekliyor',
+        customerId: json['customerId'] as String?,
+        linkedTransactionId: json['linkedTransactionId'] as String?,
         dueDate: json['dueDate'] as String?,
         notes: json['notes'] as String?,
         createdAt: json['createdAt'] != null ? DateTime.tryParse(json['createdAt'] as String) : null,
@@ -78,6 +85,7 @@ class ProgressPayment {
         'contractorFeeRate': contractorFeeRate,
         'advanceDeductionRate': advanceDeductionRate,
         'status': status,
+        if (customerId != null) 'customerId': customerId,
         if (dueDate != null) 'dueDate': dueDate,
         if (notes != null) 'notes': notes,
       };

@@ -139,7 +139,12 @@ export const transactions = pgTable("transactions", {
   isGrubu: text("is_grubu").notNull(),
   rayicGrubu: text("rayic_grubu").notNull(),
   invoiceNumber: text("invoice_number"),
-  progressPaymentId: varchar("progress_payment_id"), // Hangi hakedişe dahil edildiği
+  progressPaymentId: varchar("progress_payment_id"), // Hangi hakedişin gider havuzuna dahil edildiği
+  customerId: varchar("customer_id"), // Gelir işlemi için müşteri
+  subcontractorId: varchar("subcontractor_id"), // Gider işlemi için taşeron/tedarikçi
+  incomeKind: text("income_kind"), // Gelir türü (örn. "Hakediş Ödemesi")
+  expenseKind: text("expense_kind"), // Gider türü (örn. "Malzeme Alımı")
+  linkedProgressPaymentId: varchar("linked_progress_payment_id"), // Bu gelirin tahsilat olarak bağlı olduğu hakediş
   createdAt: timestamp("created_at").defaultNow(),
 });
 
@@ -347,6 +352,7 @@ export const siteDiary = pgTable("site_diary", {
   workDone: text("work_done").notNull(),
   materialsUsed: text("materials_used"),
   totalWorkers: integer("total_workers"),
+  totalHours: decimal("total_hours", { precision: 6, scale: 2 }), // Puantaj kayıtlarından otomatik toplanır
   issues: text("issues"),
   notes: text("notes"),
   createdAt: timestamp("created_at").defaultNow(),
@@ -377,6 +383,8 @@ export const progressPayments = pgTable("progress_payments", {
   netPayment: decimal("net_payment", { precision: 15, scale: 2 }),
   receivedAmount: decimal("received_amount", { precision: 15, scale: 2 }).default("0"),
   status: text("status").notNull().default("Bekliyor"),
+  customerId: varchar("customer_id"), // Tahsilat faturası hangi müşteriye kesilecek (boşsa projenin müşterisi kullanılır)
+  linkedTransactionId: varchar("linked_transaction_id"), // Onaylandığında otomatik oluşturulan tahsilat işlemi
   dueDate: date("due_date"),
   notes: text("notes"),
   createdAt: timestamp("created_at").defaultNow(),
