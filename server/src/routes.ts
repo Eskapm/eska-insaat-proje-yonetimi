@@ -1,10 +1,16 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
+import path from "path";
+import fs from "fs";
+import crypto from "crypto";
+import multer from "multer";
+import express from "express";
 import { storage } from "./storage";
 import { setupAuth, hashPassword } from "./auth";
 import {
   insertProjectSchema,
   insertCustomerSchema,
+  insertCustomerObjectSchema,
   insertSubcontractorSchema,
   insertTransactionSchema,
   insertSiteDiarySchema,
@@ -14,6 +20,10 @@ import {
   insertTaskSchema,
   insertBudgetItemSchema,
   insertProjectCommentSchema,
+  insertContractSchema,
+  insertContractLineItemSchema,
+  insertPaymentPlanSchema,
+  insertDocumentSchema,
   teamMemberInputSchema,
   teamMemberUpdateSchema,
   type InsertProgressPayment,
@@ -22,6 +32,23 @@ import {
 } from "./db/schema";
 import { ZodError, z } from "zod";
 import { computeProgressPayment, calculateRemainingAdvance, type TransactionAmount } from "./lib/hakedis";
+
+// Sözleşme/döküman dosyaları için yükleme dizini ve multer yapılandırması.
+const uploadDir = path.join(process.cwd(), "uploads");
+if (!fs.existsSync(uploadDir)) {
+  fs.mkdirSync(uploadDir, { recursive: true });
+}
+
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, uploadDir),
+    filename: (_req, file, cb) => {
+      const uniqueSuffix = `${Date.now()}-${crypto.randomBytes(8).toString("hex")}`;
+      cb(null, `${uniqueSuffix}${path.extname(file.originalname)}`);
+    },
+  }),
+  limits: { fileSize: 50 * 1024 * 1024 },
+});
 
 // Hakediş brüt/net tutarları artık istemciden gelen değerlerle değil,
 // sunucuda yeniden hesaplanan değerlerle kaydedilir (bkz. lib/hakedis.ts) —
@@ -187,6 +214,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Setup authentication routes: /api/register, /api/login, /api/logout, /api/user
   setupAuth(app);
 
+  // Yüklenen sözleşme/döküman dosyalarını statik olarak sun.
+  app.use("/uploads", express.static(uploadDir));
+
   // Project routes
   app.get("/api/projects", requireAuth, async (req, res) => {
     try {
@@ -287,7 +317,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.patch("/api/customers/:id", requireStaff, async (req, res) => {
     try {
-      const validatedData = insertCustomerSchema.partial().parse(req.body);
+      const validatedData = insertCustomerObjectSchema.partial().parse(req.body);
       const customer = await storage.updateCustomer(req.params.id, validatedData);
       if (!customer) {
         return res.status(404).send("Müşteri bulunamadı");
@@ -1214,6 +1244,278 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).send(error.message || "Geçersiz yorum verisi");
       }
       res.status(500).send("Yorum oluşturulurken hata oluştu");
+    }
+  });
+
+  // Genel dosya yükleme ucu — sözleşme dökümanları ve diğer proje dosyaları için.
+  app.post("/api/upload", requireStaff, upload.single("file"), async (req, res) => {
+    if (!req.file) {
+      return res.status(400).send("Dosya yüklenmedi");
+    }
+    res.status(201).json({
+      fileUrl: `/uploads/${req.file.filename}`,
+      fileName: req.file.originalname,
+      fileType: req.file.mimetype,
+      fileSize: req.file.size,
+    });
+  });
+
+  // Sözleşmeler (Contracts) routes
+  app.get("/api/contracts", requireStaff, async (req, res) => {
+    try {
+      const projectId = req.query.projectId as string | undefined;
+      const items = await storage.getContracts(projectId);
+      res.json(items);
+    } catch (error) {
+      res.status(500).send("Sözleşmeler yüklenirken hata oluştu");
+    }
+  });
+
+  app.get("/api/contracts/:id", requireStaff, async (req, res) => {
+    try {
+      const contract = await storage.getContract(req.params.id);
+      if (!contract) {
+        return res.status(404).send("Sözleşme bulunamadı");
+      }
+      res.json(contract);
+    } catch (error) {
+      res.status(500).send("Sözleşme yüklenirken hata oluştu");
+    }
+  });
+
+  app.post("/api/contracts", requireStaff, async (req, res) => {
+    try {
+      const validatedData = insertContractSchema.parse(req.body);
+      const contract = await storage.createContract(validatedData);
+      res.status(201).json(contract);
+    } catch (error: any) {
+      if (error instanceof ZodError) {
+        return res.status(400).send(error.message || "Geçersiz sözleşme verisi");
+      }
+      res.status(500).send("Sözleşme oluşturulurken hata oluştu");
+    }
+  });
+
+  app.patch("/api/contracts/:id", requireStaff, async (req, res) => {
+    try {
+      const validatedData = insertContractSchema.partial().parse(req.body);
+      const contract = await storage.updateContract(req.params.id, validatedData);
+      if (!contract) {
+        return res.status(404).send("Sözleşme bulunamadı");
+      }
+      res.json(contract);
+    } catch (error: any) {
+      if (error instanceof ZodError) {
+        return res.status(400).send(error.message || "Geçersiz sözleşme verisi");
+      }
+      res.status(500).send("Sözleşme güncellenirken hata oluştu");
+    }
+  });
+
+  app.delete("/api/contracts/:id", requireStaff, async (req, res) => {
+    try {
+      const success = await storage.deleteContract(req.params.id);
+      if (!success) {
+        return res.status(404).send("Sözleşme bulunamadı");
+      }
+      res.sendStatus(204);
+    } catch (error) {
+      res.status(500).send("Sözleşme silinirken hata oluştu");
+    }
+  });
+
+  // Sözleşme iş kalemleri (Contract Line Items) routes
+  app.get("/api/contracts/:contractId/line-items", requireStaff, async (req, res) => {
+    try {
+      const items = await storage.getContractLineItems(req.params.contractId);
+      res.json(items);
+    } catch (error) {
+      res.status(500).send("Sözleşme iş kalemleri yüklenirken hata oluştu");
+    }
+  });
+
+  app.post("/api/contracts/:contractId/line-items", requireStaff, async (req, res) => {
+    try {
+      const validatedData = insertContractLineItemSchema.parse({
+        ...req.body,
+        contractId: req.params.contractId,
+      });
+      const item = await storage.createContractLineItem(validatedData);
+      res.status(201).json(item);
+    } catch (error: any) {
+      if (error instanceof ZodError) {
+        return res.status(400).send(error.message || "Geçersiz iş kalemi verisi");
+      }
+      res.status(500).send("İş kalemi oluşturulurken hata oluştu");
+    }
+  });
+
+  app.patch("/api/contract-line-items/:id", requireStaff, async (req, res) => {
+    try {
+      const validatedData = insertContractLineItemSchema.partial().parse(req.body);
+      const item = await storage.updateContractLineItem(req.params.id, validatedData);
+      if (!item) {
+        return res.status(404).send("İş kalemi bulunamadı");
+      }
+      res.json(item);
+    } catch (error: any) {
+      if (error instanceof ZodError) {
+        return res.status(400).send(error.message || "Geçersiz iş kalemi verisi");
+      }
+      res.status(500).send("İş kalemi güncellenirken hata oluştu");
+    }
+  });
+
+  app.delete("/api/contract-line-items/:id", requireStaff, async (req, res) => {
+    try {
+      const success = await storage.deleteContractLineItem(req.params.id);
+      if (!success) {
+        return res.status(404).send("İş kalemi bulunamadı");
+      }
+      res.sendStatus(204);
+    } catch (error) {
+      res.status(500).send("İş kalemi silinirken hata oluştu");
+    }
+  });
+
+  app.delete("/api/contracts/:contractId/line-items", requireStaff, async (req, res) => {
+    try {
+      await storage.deleteContractLineItemsByContract(req.params.contractId);
+      res.sendStatus(204);
+    } catch (error) {
+      res.status(500).send("İş kalemleri silinirken hata oluştu");
+    }
+  });
+
+  // Ödeme Planları (Payment Plans) routes
+  app.get("/api/payment-plans", requireStaff, async (req, res) => {
+    try {
+      const projectId = req.query.projectId as string | undefined;
+      const plans = await storage.getPaymentPlans(projectId);
+      res.json(plans);
+    } catch (error) {
+      res.status(500).send("Ödeme planları yüklenirken hata oluştu");
+    }
+  });
+
+  app.get("/api/payment-plans/:id", requireStaff, async (req, res) => {
+    try {
+      const plan = await storage.getPaymentPlan(req.params.id);
+      if (!plan) {
+        return res.status(404).send("Ödeme planı bulunamadı");
+      }
+      res.json(plan);
+    } catch (error) {
+      res.status(500).send("Ödeme planı yüklenirken hata oluştu");
+    }
+  });
+
+  app.post("/api/payment-plans", requireStaff, async (req, res) => {
+    try {
+      const validatedData = insertPaymentPlanSchema.parse(req.body);
+      const plan = await storage.createPaymentPlan(validatedData);
+      res.status(201).json(plan);
+    } catch (error: any) {
+      if (error instanceof ZodError) {
+        return res.status(400).send(error.message || "Geçersiz ödeme planı verisi");
+      }
+      res.status(500).send("Ödeme planı oluşturulurken hata oluştu");
+    }
+  });
+
+  app.patch("/api/payment-plans/:id", requireStaff, async (req, res) => {
+    try {
+      const validatedData = insertPaymentPlanSchema.partial().parse(req.body);
+      const plan = await storage.updatePaymentPlan(req.params.id, validatedData);
+      if (!plan) {
+        return res.status(404).send("Ödeme planı bulunamadı");
+      }
+      res.json(plan);
+    } catch (error: any) {
+      if (error instanceof ZodError) {
+        return res.status(400).send(error.message || "Geçersiz ödeme planı verisi");
+      }
+      res.status(500).send("Ödeme planı güncellenirken hata oluştu");
+    }
+  });
+
+  app.delete("/api/payment-plans/:id", requireStaff, async (req, res) => {
+    try {
+      const success = await storage.deletePaymentPlan(req.params.id);
+      if (!success) {
+        return res.status(404).send("Ödeme planı bulunamadı");
+      }
+      res.sendStatus(204);
+    } catch (error) {
+      res.status(500).send("Ödeme planı silinirken hata oluştu");
+    }
+  });
+
+  // Dökümanlar (Documents) routes
+  app.get("/api/documents", requireStaff, async (req, res) => {
+    try {
+      const projectId = req.query.projectId as string | undefined;
+      const docs = await storage.getDocuments(projectId);
+      res.json(docs);
+    } catch (error) {
+      res.status(500).send("Dökümanlar yüklenirken hata oluştu");
+    }
+  });
+
+  app.get("/api/documents/:id", requireStaff, async (req, res) => {
+    try {
+      const doc = await storage.getDocument(req.params.id);
+      if (!doc) {
+        return res.status(404).send("Döküman bulunamadı");
+      }
+      res.json(doc);
+    } catch (error) {
+      res.status(500).send("Döküman yüklenirken hata oluştu");
+    }
+  });
+
+  app.post("/api/documents", requireStaff, async (req, res) => {
+    try {
+      const user = req.user as User;
+      const validatedData = insertDocumentSchema.parse({
+        ...req.body,
+        uploadedBy: user.id,
+      });
+      const doc = await storage.createDocument(validatedData);
+      res.status(201).json(doc);
+    } catch (error: any) {
+      if (error instanceof ZodError) {
+        return res.status(400).send(error.message || "Geçersiz döküman verisi");
+      }
+      res.status(500).send("Döküman oluşturulurken hata oluştu");
+    }
+  });
+
+  app.patch("/api/documents/:id", requireStaff, async (req, res) => {
+    try {
+      const validatedData = insertDocumentSchema.partial().parse(req.body);
+      const doc = await storage.updateDocument(req.params.id, validatedData);
+      if (!doc) {
+        return res.status(404).send("Döküman bulunamadı");
+      }
+      res.json(doc);
+    } catch (error: any) {
+      if (error instanceof ZodError) {
+        return res.status(400).send(error.message || "Geçersiz döküman verisi");
+      }
+      res.status(500).send("Döküman güncellenirken hata oluştu");
+    }
+  });
+
+  app.delete("/api/documents/:id", requireStaff, async (req, res) => {
+    try {
+      const success = await storage.deleteDocument(req.params.id);
+      if (!success) {
+        return res.status(404).send("Döküman bulunamadı");
+      }
+      res.sendStatus(204);
+    } catch (error) {
+      res.status(500).send("Döküman silinirken hata oluştu");
     }
   });
 

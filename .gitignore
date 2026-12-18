@@ -5,6 +5,7 @@ server/drizzle/
 server/.env
 server/.env.*
 !server/.env.example
+server/uploads/
 *.log
 
 # Flutter / client

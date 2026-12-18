@@ -1,3 +1,5 @@
+import 'contact_person.dart';
+
 class Subcontractor {
   final String id;
   final String name;
@@ -6,6 +8,7 @@ class Subcontractor {
   final String? email;
   final String? address;
   final String? specialty;
+  final List<ContactPerson> contacts;
 
   Subcontractor({
     required this.id,
@@ -15,6 +18,7 @@ class Subcontractor {
     this.email,
     this.address,
     this.specialty,
+    this.contacts = const [],
   });
 
   factory Subcontractor.fromJson(Map<String, dynamic> json) => Subcontractor(
@@ -25,6 +29,10 @@ class Subcontractor {
         email: json['email'] as String?,
         address: json['address'] as String?,
         specialty: json['specialty'] as String?,
+        contacts: (json['contacts'] as List?)
+                ?.map((e) => ContactPerson.fromJson(e as Map<String, dynamic>))
+                .toList() ??
+            const [],
       );
 
   Map<String, dynamic> toJson() => {
@@ -34,5 +42,6 @@ class Subcontractor {
         if (email != null) 'email': email,
         if (address != null) 'address': address,
         if (specialty != null) 'specialty': specialty,
+        'contacts': contacts.map((c) => c.toJson()).toList(),
       };
 }

@@ -84,7 +84,7 @@ class _TeamScreenState extends State<TeamScreen> {
   }
 
   String _customerName(List<Customer> customers, String? id) =>
-      customers.where((c) => c.id == id).map((c) => c.name).firstOrNull ?? '—';
+      customers.where((c) => c.id == id).map((c) => c.displayName).firstOrNull ?? '—';
 
   @override
   Widget build(BuildContext context) {

@@ -3,19 +3,29 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/models/contract.dart';
+import '../../core/models/customer.dart';
 import '../../core/models/project.dart';
+import '../../core/models/subcontractor.dart';
 import '../../core/models/transaction.dart';
 import '../../core/state/active_project_state.dart';
 import '../auth/auth_state.dart';
+import '../contracts/contract_repository.dart';
+import '../customers/customer_repository.dart';
+import '../documents/document_repository.dart';
 import '../project_comments/project_comments_screen.dart';
 import '../projects/project_form_dialog.dart';
 import '../projects/project_repository.dart';
+import '../subcontractors/subcontractor_repository.dart';
 import '../transactions/transaction_repository.dart';
 
 class _DashboardData {
-  _DashboardData(this.projects, this.transactions);
+  _DashboardData(this.projects, this.transactions, this.customers, this.subcontractors, this.contracts);
   final List<Project> projects;
   final List<AppTransaction> transactions;
+  final List<Customer> customers;
+  final List<Subcontractor> subcontractors;
+  final List<Contract> contracts;
 }
 
 class DashboardScreen extends StatefulWidget {
@@ -28,6 +38,10 @@ class DashboardScreen extends StatefulWidget {
 class _DashboardScreenState extends State<DashboardScreen> {
   late final ProjectRepository _projectRepo = ProjectRepository(context.read<ApiClient>());
   late final TransactionRepository _transactionRepo = TransactionRepository(context.read<ApiClient>());
+  late final CustomerRepository _customerRepo = CustomerRepository(context.read<ApiClient>());
+  late final SubcontractorRepository _subcontractorRepo = SubcontractorRepository(context.read<ApiClient>());
+  late final ContractRepository _contractRepo = ContractRepository(context.read<ApiClient>());
+  late final DocumentRepository _documentRepo = DocumentRepository(context.read<ApiClient>());
 
   late Future<_DashboardData> _future;
   final _currency = NumberFormat.currency(locale: 'tr_TR', symbol: '₺', decimalDigits: 0);
@@ -44,32 +58,52 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final results = await Future.wait([
       _projectRepo.list(),
       isStaff ? _transactionRepo.list() : Future.value(<AppTransaction>[]),
+      isStaff ? _customerRepo.list() : Future.value(<Customer>[]),
+      isStaff ? _subcontractorRepo.list() : Future.value(<Subcontractor>[]),
+      isStaff ? _contractRepo.list() : Future.value(<Contract>[]),
     ]);
-    return _DashboardData(results[0] as List<Project>, results[1] as List<AppTransaction>);
+    return _DashboardData(
+      results[0] as List<Project>,
+      results[1] as List<AppTransaction>,
+      results[2] as List<Customer>,
+      results[3] as List<Subcontractor>,
+      results[4] as List<Contract>,
+    );
   }
 
   void _reload() => setState(() => _future = _load());
 
-  Future<void> _createProject() async {
-    final result = await showProjectFormDialog(context);
+  Future<void> _createProject(_DashboardData data) async {
+    final result = await showProjectFormDialog(
+      context,
+      projectRepo: _projectRepo,
+      customerRepo: _customerRepo,
+      subcontractorRepo: _subcontractorRepo,
+      contractRepo: _contractRepo,
+      documentRepo: _documentRepo,
+      customers: data.customers,
+      subcontractors: data.subcontractors,
+      contracts: data.contracts,
+    );
     if (result == null) return;
-    try {
-      await _projectRepo.create(result);
-      _reload();
-    } on ApiException catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
-    }
+    _reload();
   }
 
-  Future<void> _editProject(Project project) async {
-    final result = await showProjectFormDialog(context, existing: project);
+  Future<void> _editProject(_DashboardData data, Project project) async {
+    final result = await showProjectFormDialog(
+      context,
+      projectRepo: _projectRepo,
+      customerRepo: _customerRepo,
+      subcontractorRepo: _subcontractorRepo,
+      contractRepo: _contractRepo,
+      documentRepo: _documentRepo,
+      customers: data.customers,
+      subcontractors: data.subcontractors,
+      contracts: data.contracts,
+      existing: project,
+    );
     if (result == null) return;
-    try {
-      await _projectRepo.update(project.id, result);
-      _reload();
-    } on ApiException catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
-    }
+    _reload();
   }
 
   Future<void> _deleteProject(Project project) async {
@@ -268,7 +302,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         if (isStaff) ...[
                           const SizedBox(width: 10),
                           FilledButton.icon(
-                            onPressed: _createProject,
+                            onPressed: () => _createProject(data),
                             icon: const Icon(Icons.add, size: 18),
                             label: const Text('Yeni Proje'),
                           ),
@@ -334,7 +368,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       _RecentProjectsPanel(
                         projects: topProjects,
                         statusColor: _statusColor,
-                        onEdit: isStaff ? _editProject : null,
+                        onEdit: isStaff ? (project) => _editProject(data, project) : null,
                         onDelete: isStaff ? _deleteProject : null,
                       ),
                       if (isStaff)

@@ -26,6 +26,14 @@ import {
   type InsertBudgetItem,
   type ProjectComment,
   type InsertProjectComment,
+  type Contract,
+  type InsertContract,
+  type ContractLineItem,
+  type InsertContractLineItem,
+  type PaymentPlan,
+  type InsertPaymentPlan,
+  type Document,
+  type InsertDocument,
   users,
   projects,
   customers,
@@ -38,6 +46,10 @@ import {
   tasks,
   budgetItems,
   projectComments,
+  contracts,
+  contractLineItems,
+  paymentPlans,
+  documents,
 } from "./db/schema";
 import session, { type Store } from "express-session";
 import createMemoryStore from "memorystore";
@@ -133,6 +145,34 @@ export interface IStorage {
   // Project Comment methods
   getProjectComments(projectId: string): Promise<ProjectComment[]>;
   createProjectComment(comment: InsertProjectComment & { authorId: string; authorName: string; authorRole: string }): Promise<ProjectComment>;
+
+  // Contract methods
+  getContracts(projectId?: string): Promise<Contract[]>;
+  getContract(id: string): Promise<Contract | undefined>;
+  createContract(contract: InsertContract): Promise<Contract>;
+  updateContract(id: string, contract: Partial<InsertContract>): Promise<Contract | undefined>;
+  deleteContract(id: string): Promise<boolean>;
+
+  // Contract Line Item methods
+  getContractLineItems(contractId: string): Promise<ContractLineItem[]>;
+  createContractLineItem(item: InsertContractLineItem): Promise<ContractLineItem>;
+  updateContractLineItem(id: string, item: Partial<InsertContractLineItem>): Promise<ContractLineItem | undefined>;
+  deleteContractLineItem(id: string): Promise<boolean>;
+  deleteContractLineItemsByContract(contractId: string): Promise<boolean>;
+
+  // Payment Plan methods
+  getPaymentPlans(projectId?: string): Promise<PaymentPlan[]>;
+  getPaymentPlan(id: string): Promise<PaymentPlan | undefined>;
+  createPaymentPlan(plan: InsertPaymentPlan): Promise<PaymentPlan>;
+  updatePaymentPlan(id: string, plan: Partial<InsertPaymentPlan>): Promise<PaymentPlan | undefined>;
+  deletePaymentPlan(id: string): Promise<boolean>;
+
+  // Document methods
+  getDocuments(projectId?: string): Promise<Document[]>;
+  getDocument(id: string): Promise<Document | undefined>;
+  createDocument(doc: InsertDocument): Promise<Document>;
+  updateDocument(id: string, doc: Partial<InsertDocument>): Promise<Document | undefined>;
+  deleteDocument(id: string): Promise<boolean>;
 
   sessionStore: Store;
 }
@@ -490,6 +530,115 @@ export class DatabaseStorage implements IStorage {
   ): Promise<ProjectComment> {
     const [newComment] = await db.insert(projectComments).values(comment).returning();
     return newComment;
+  }
+
+  // Contract methods
+  async getContracts(projectId?: string): Promise<Contract[]> {
+    if (projectId) {
+      return await db.select().from(contracts).where(eq(contracts.projectId, projectId));
+    }
+    return await db.select().from(contracts);
+  }
+
+  async getContract(id: string): Promise<Contract | undefined> {
+    const [contract] = await db.select().from(contracts).where(eq(contracts.id, id)).limit(1);
+    return contract;
+  }
+
+  async createContract(contract: InsertContract): Promise<Contract> {
+    const [newContract] = await db.insert(contracts).values(contract).returning();
+    return newContract;
+  }
+
+  async updateContract(id: string, contract: Partial<InsertContract>): Promise<Contract | undefined> {
+    const [updated] = await db.update(contracts).set(contract).where(eq(contracts.id, id)).returning();
+    return updated;
+  }
+
+  async deleteContract(id: string): Promise<boolean> {
+    const result = await db.delete(contracts).where(eq(contracts.id, id));
+    return result.rowCount ? result.rowCount > 0 : false;
+  }
+
+  // Contract Line Item methods
+  async getContractLineItems(contractId: string): Promise<ContractLineItem[]> {
+    return await db.select().from(contractLineItems).where(eq(contractLineItems.contractId, contractId));
+  }
+
+  async createContractLineItem(item: InsertContractLineItem): Promise<ContractLineItem> {
+    const [newItem] = await db.insert(contractLineItems).values(item).returning();
+    return newItem;
+  }
+
+  async updateContractLineItem(id: string, item: Partial<InsertContractLineItem>): Promise<ContractLineItem | undefined> {
+    const [updated] = await db.update(contractLineItems).set(item).where(eq(contractLineItems.id, id)).returning();
+    return updated;
+  }
+
+  async deleteContractLineItem(id: string): Promise<boolean> {
+    const result = await db.delete(contractLineItems).where(eq(contractLineItems.id, id));
+    return result.rowCount ? result.rowCount > 0 : false;
+  }
+
+  async deleteContractLineItemsByContract(contractId: string): Promise<boolean> {
+    const result = await db.delete(contractLineItems).where(eq(contractLineItems.contractId, contractId));
+    return result.rowCount ? result.rowCount > 0 : false;
+  }
+
+  // Payment Plan methods
+  async getPaymentPlans(projectId?: string): Promise<PaymentPlan[]> {
+    if (projectId) {
+      return await db.select().from(paymentPlans).where(eq(paymentPlans.projectId, projectId));
+    }
+    return await db.select().from(paymentPlans);
+  }
+
+  async getPaymentPlan(id: string): Promise<PaymentPlan | undefined> {
+    const [plan] = await db.select().from(paymentPlans).where(eq(paymentPlans.id, id)).limit(1);
+    return plan;
+  }
+
+  async createPaymentPlan(plan: InsertPaymentPlan): Promise<PaymentPlan> {
+    const [newPlan] = await db.insert(paymentPlans).values(plan).returning();
+    return newPlan;
+  }
+
+  async updatePaymentPlan(id: string, plan: Partial<InsertPaymentPlan>): Promise<PaymentPlan | undefined> {
+    const [updated] = await db.update(paymentPlans).set(plan).where(eq(paymentPlans.id, id)).returning();
+    return updated;
+  }
+
+  async deletePaymentPlan(id: string): Promise<boolean> {
+    const result = await db.delete(paymentPlans).where(eq(paymentPlans.id, id));
+    return result.rowCount ? result.rowCount > 0 : false;
+  }
+
+  // Document methods
+  async getDocuments(projectId?: string): Promise<Document[]> {
+    if (projectId) {
+      return await db.select().from(documents).where(eq(documents.projectId, projectId));
+    }
+    return await db.select().from(documents);
+  }
+
+  async getDocument(id: string): Promise<Document | undefined> {
+    const [doc] = await db.select().from(documents).where(eq(documents.id, id)).limit(1);
+    return doc;
+  }
+
+  async createDocument(doc: InsertDocument): Promise<Document> {
+    const [newDoc] = await db.insert(documents).values(doc).returning();
+    return newDoc;
+  }
+
+  async updateDocument(id: string, doc: Partial<InsertDocument>): Promise<Document | undefined> {
+    const [updated] = await db.update(documents).set(doc).where(eq(documents.id, id)).returning();
+    return updated;
+  }
+
+  async deleteDocument(id: string): Promise<boolean> {
+    const result = await db.delete(documents).where(eq(documents.id, id));
+    return result.rowCount ? result.rowCount > 0 : false;
   }
 }
 

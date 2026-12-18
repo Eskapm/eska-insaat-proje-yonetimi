@@ -33,7 +33,7 @@ class CustomersScreen extends StatelessWidget {
         child: ListTile(
           contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           leading: const CircleAvatar(child: Icon(Icons.business_rounded)),
-          title: Text(customer.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+          title: Text(customer.displayName, style: const TextStyle(fontWeight: FontWeight.w600)),
           subtitle: Text([
             if (customer.contactPerson != null) customer.contactPerson!,
             if (customer.phone != null) customer.phone!,

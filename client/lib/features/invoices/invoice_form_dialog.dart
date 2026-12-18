@@ -174,7 +174,7 @@ class _InvoiceFormDialogState extends State<_InvoiceFormDialog> {
                     decoration: const InputDecoration(labelText: 'Müşteri'),
                     items: [
                       const DropdownMenuItem<String?>(value: null, child: Text('— Seçilmedi —')),
-                      ...widget.customers.map((c) => DropdownMenuItem<String?>(value: c.id, child: Text(c.name))),
+                      ...widget.customers.map((c) => DropdownMenuItem<String?>(value: c.id, child: Text(c.displayName))),
                     ],
                     onChanged: (v) => setState(() => _customerId = v),
                   )

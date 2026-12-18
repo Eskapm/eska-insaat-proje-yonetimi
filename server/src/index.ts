@@ -5,8 +5,9 @@ import { registerRoutes } from "./routes";
 const app = express();
 
 app.use(helmet());
-// Bu API dosya yükleme yapmaz; gövde boyutu küçük tutularak DoS/aşırı bellek
-// tüketimi riskleri azaltılır (bkz. zod GHSA-mrhx-c7xc-m3w5).
+// JSON/urlencoded gövdeler küçük tutularak DoS/aşırı bellek tüketimi riskleri
+// azaltılır (bkz. zod GHSA-mrhx-c7xc-m3w5); dosya yükleme /api/upload ucunda
+// multer ile ayrı bir boyut sınırıyla (50MB) ele alınır.
 app.use(express.json({ limit: "1mb" }));
 app.use(express.urlencoded({ extended: false, limit: "1mb" }));
 

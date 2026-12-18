@@ -5,9 +5,12 @@ import '../../core/theme/app_theme.dart';
 import '../../core/theme/theme_controller.dart';
 import '../auth/auth_state.dart';
 import '../budget/budget_screen.dart';
+import '../contracts/contracts_screen.dart';
 import '../customers/customers_screen.dart';
 import '../dashboard/dashboard_screen.dart';
+import '../documents/documents_screen.dart';
 import '../invoices/invoices_screen.dart';
+import '../payment_plans/payment_plans_screen.dart';
 import '../placeholder/placeholder_screen.dart';
 import '../progress_payments/progress_payments_screen.dart';
 import '../projects/projects_screen.dart';
@@ -60,6 +63,12 @@ class _AppShellState extends State<AppShell> {
         return const ReportsScreen();
       case 'Takım Yönetimi':
         return const TeamScreen();
+      case 'Sözleşmeler':
+        return const ContractsScreen();
+      case 'Ödeme Planları':
+        return const PaymentPlansScreen();
+      case 'Dökümanlar':
+        return const DocumentsScreen();
       default:
         return PlaceholderScreen(title: item.label);
     }

@@ -9,9 +9,11 @@ class Project {
   final String? description;
   final String? notes;
   final String? customerId;
+  final String? contractId;
   final String? contractType;
   final String? contractAmount;
   final String? profitMargin;
+  final String? advanceDeductionRate;
   final String advancePayment;
   final DateTime? createdAt;
 
@@ -26,9 +28,11 @@ class Project {
     this.description,
     this.notes,
     this.customerId,
+    this.contractId,
     this.contractType,
     this.contractAmount,
     this.profitMargin,
+    this.advanceDeductionRate,
     this.advancePayment = '0',
     this.createdAt,
   });
@@ -44,9 +48,11 @@ class Project {
         description: json['description'] as String?,
         notes: json['notes'] as String?,
         customerId: json['customerId'] as String?,
+        contractId: json['contractId'] as String?,
         contractType: json['contractType'] as String?,
         contractAmount: json['contractAmount'] as String?,
         profitMargin: json['profitMargin'] as String?,
+        advanceDeductionRate: json['advanceDeductionRate'] as String?,
         advancePayment: (json['advancePayment'] as String?) ?? '0',
         createdAt: json['createdAt'] != null ? DateTime.tryParse(json['createdAt'] as String) : null,
       );
@@ -61,9 +67,11 @@ class Project {
         if (description != null) 'description': description,
         if (notes != null) 'notes': notes,
         if (customerId != null) 'customerId': customerId,
+        if (contractId != null) 'contractId': contractId,
         if (contractType != null) 'contractType': contractType,
         if (contractAmount != null) 'contractAmount': contractAmount,
         if (profitMargin != null) 'profitMargin': profitMargin,
+        if (advanceDeductionRate != null) 'advanceDeductionRate': advanceDeductionRate,
         'advancePayment': advancePayment,
       };
 }

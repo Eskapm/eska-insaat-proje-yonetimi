@@ -80,6 +80,15 @@ class ApiClient {
     await _unwrap(_dio.delete(path));
   }
 
+  /// Çok parçalı (multipart) dosya yükleme — sözleşme dökümanları vb. için.
+  Future<dynamic> uploadFile(String path, {required String filePath, required String fileName}) =>
+      _unwrap(_dio.post(
+        path,
+        data: FormData.fromMap({
+          'file': MultipartFile.fromFileSync(filePath, filename: fileName),
+        }),
+      ));
+
   Future<dynamic> _unwrap(Future<Response> request) async {
     try {
       final response = await request;

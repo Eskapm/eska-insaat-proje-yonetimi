@@ -130,7 +130,7 @@ class _TeamMemberFormDialogState extends State<_TeamMemberFormDialog> {
                     initialValue: _customerId,
                     decoration: const InputDecoration(labelText: 'Bağlı Olduğu Müşteri'),
                     items: widget.customers
-                        .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
+                        .map((c) => DropdownMenuItem(value: c.id, child: Text(c.displayName)))
                         .toList(),
                     onChanged: (v) => setState(() => _customerId = v),
                   ),

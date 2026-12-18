@@ -20,5 +20,12 @@ class ProjectRepository {
     return Project.fromJson(data as Map<String, dynamic>);
   }
 
+  /// Projenin yalnızca belirtilen alanlarını günceller (ör. yeni oluşturulan
+  /// sözleşmeyi projeye geri bağlamak için `{contractId: ...}`).
+  Future<Project> patchFields(String id, Map<String, dynamic> fields) async {
+    final data = await _api.patch('/api/projects/$id', data: fields);
+    return Project.fromJson(data as Map<String, dynamic>);
+  }
+
   Future<void> delete(String id) => _api.delete('/api/projects/$id');
 }

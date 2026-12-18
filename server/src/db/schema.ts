@@ -38,7 +38,34 @@ export const invoiceTypeEnum = ["Alış", "Satış"] as const;
 export const invoiceStatusEnum = ["Ödenmedi", "Kısmi Ödendi", "Ödendi"] as const;
 
 // Sözleşme tipleri
-export const contractTypeEnum = ["Anahtar Teslim", "Maliyet + Kar Marjı"] as const;
+export const contractTypeEnum = ["Anahtar Teslim", "Maliyet + Kar", "Birim Fiyatlı"] as const;
+
+// Sözleşme durumları
+export const contractStatusEnum = ["Taslak", "Aktif", "Tamamlandı", "İptal"] as const;
+
+// Sözleşme tarafı türleri
+export const contractPartyTypeEnum = ["Müşteri", "Taşeron/Tedarikçi"] as const;
+
+// Ödeme yöntemleri
+export const paymentMethodEnum = ["Nakit", "Havale/EFT", "Çek", "Kredi Kartı"] as const;
+
+// KDV oranları
+export const vatRateEnum = [0, 1, 10, 20] as const;
+
+// Ödeme planı durumları
+export const paymentPlanStatusEnum = ["Bekliyor", "Ödendi", "Gecikmiş", "İptal"] as const;
+
+// Döküman kategorileri
+export const documentCategoryEnum = [
+  "Sözleşme",
+  "Proje",
+  "Hakediş",
+  "Fatura",
+  "Teknik Çizim",
+  "Fotoğraf",
+  "Rapor",
+  "Diğer",
+] as const;
 
 // Hakediş durumları
 export const progressPaymentStatusEnum = ["Bekliyor", "Kısmi Ödendi", "Ödendi"] as const;
@@ -74,10 +101,12 @@ export const projects = pgTable("projects", {
   description: text("description"),
   notes: text("notes"),
   customerId: varchar("customer_id"),
+  contractId: varchar("contract_id"), // Bağlı sözleşme (bkz. contracts tablosu)
   contractType: text("contract_type"),
   contractAmount: decimal("contract_amount", { precision: 15, scale: 2 }),
   profitMargin: decimal("profit_margin", { precision: 5, scale: 2 }),
   advancePayment: decimal("advance_payment", { precision: 15, scale: 2 }).default("0"),
+  advanceDeductionRate: decimal("advance_deduction_rate", { precision: 5, scale: 2 }),
   createdAt: timestamp("created_at").defaultNow(),
 });
 
@@ -89,21 +118,52 @@ export const insertProjectSchema = createInsertSchema(projects).omit({
 export type InsertProject = z.infer<typeof insertProjectSchema>;
 export type Project = typeof projects.$inferSelect;
 
+// İletişim kişisi tipi (müşteri/taşeron firmalarının birden çok yetkilisi için)
+export interface ContactPerson {
+  name: string;
+  phone?: string;
+  email?: string;
+  title?: string; // Ünvan (Müdür, Şef, vb.)
+}
+
+const contactPersonSchema = z.object({
+  name: z.string(),
+  phone: z.string().optional(),
+  email: z.string().optional(),
+  title: z.string().optional(),
+});
+
 // Müşteriler tablosu
 export const customers = pgTable("customers", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  name: text("name").notNull(),
+  name: text("name").default(""),
+  companyName: text("company_name"),
   contactPerson: text("contact_person"),
   phone: text("phone"),
   email: text("email"),
   address: text("address"),
+  contacts: jsonb("contacts").$type<ContactPerson[]>().default([]),
   createdAt: timestamp("created_at").defaultNow(),
 });
 
-export const insertCustomerSchema = createInsertSchema(customers).omit({
+const baseInsertCustomerSchema = createInsertSchema(customers).omit({
   id: true,
   createdAt: true,
 });
+
+export const insertCustomerObjectSchema = baseInsertCustomerSchema.extend({
+  name: z.string().optional().default(""),
+  companyName: z.string().optional().default(""),
+  contacts: z.array(contactPersonSchema).optional().default([]),
+});
+
+export const insertCustomerSchema = insertCustomerObjectSchema.refine(
+  (data) => (data.name && data.name.trim().length > 0) || (data.companyName && data.companyName.trim().length > 0),
+  {
+    message: "Ad Soyad veya Firma Adı alanlarından en az biri doldurulmalıdır",
+    path: ["name"],
+  }
+);
 
 export type InsertCustomer = z.infer<typeof insertCustomerSchema>;
 export type Customer = typeof customers.$inferSelect;
@@ -117,13 +177,18 @@ export const subcontractors = pgTable("subcontractors", {
   email: text("email"),
   address: text("address"),
   specialty: text("specialty"),
+  contacts: jsonb("contacts").$type<ContactPerson[]>().default([]),
   createdAt: timestamp("created_at").defaultNow(),
 });
 
-export const insertSubcontractorSchema = createInsertSchema(subcontractors).omit({
-  id: true,
-  createdAt: true,
-});
+export const insertSubcontractorSchema = createInsertSchema(subcontractors)
+  .omit({
+    id: true,
+    createdAt: true,
+  })
+  .extend({
+    contacts: z.array(contactPersonSchema).optional().default([]),
+  });
 
 export type InsertSubcontractor = z.infer<typeof insertSubcontractorSchema>;
 export type Subcontractor = typeof subcontractors.$inferSelect;
@@ -250,6 +315,112 @@ export const insertBudgetItemSchema = createInsertSchema(budgetItems).omit({
 
 export type InsertBudgetItem = z.infer<typeof insertBudgetItemSchema>;
 export type BudgetItem = typeof budgetItems.$inferSelect;
+
+// Sözleşmeler tablosu
+export const contracts = pgTable("contracts", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  projectId: varchar("project_id").notNull(),
+  partyType: text("party_type").notNull().default("Müşteri"), // Müşteri veya Taşeron/Tedarikçi
+  relatedPartyId: varchar("related_party_id"), // Müşteri veya Taşeron ID'si
+  contractNumber: text("contract_number"),
+  title: text("title").notNull(),
+  contractType: text("contract_type"), // Anahtar Teslim, Maliyet + Kar, Birim Fiyatlı
+  totalAmount: decimal("total_amount", { precision: 15, scale: 2 }).notNull(),
+  startDate: date("start_date"),
+  endDate: date("end_date"),
+  signDate: date("sign_date"),
+  status: text("status").notNull().default("Taslak"),
+  advancePaymentRate: decimal("advance_payment_rate", { precision: 5, scale: 2 }).default("0"),
+  advanceDeductionRate: decimal("advance_deduction_rate", { precision: 5, scale: 2 }).default("0"),
+  retentionRate: decimal("retention_rate", { precision: 5, scale: 2 }).default("0"),
+  profitMargin: decimal("profit_margin", { precision: 5, scale: 2 }).default("0"),
+  paymentMethod: text("payment_method"),
+  description: text("description"),
+  terms: text("terms"), // Sözleşme maddeleri
+  notes: text("notes"),
+  // Birim Fiyatlı sözleşme için ek alanlar
+  isInvoiced: text("is_invoiced").default("false"),
+  vatRate: integer("vat_rate").default(20),
+  subtotal: decimal("subtotal", { precision: 15, scale: 2 }).default("0"),
+  vatAmount: decimal("vat_amount", { precision: 15, scale: 2 }).default("0"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const insertContractSchema = createInsertSchema(contracts).omit({
+  id: true,
+  createdAt: true,
+});
+
+export type InsertContract = z.infer<typeof insertContractSchema>;
+export type Contract = typeof contracts.$inferSelect;
+
+// Sözleşme iş kalemleri (Birim Fiyatlı sözleşmeler için)
+export const contractLineItems = pgTable("contract_line_items", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  contractId: varchar("contract_id").notNull(),
+  sequenceNo: integer("sequence_no").notNull(),
+  itemName: text("item_name").notNull(),
+  unit: text("unit").notNull(),
+  quantity: decimal("quantity", { precision: 15, scale: 3 }).notNull(),
+  unitPrice: decimal("unit_price", { precision: 15, scale: 2 }).notNull(),
+  total: decimal("total", { precision: 15, scale: 2 }).notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const insertContractLineItemSchema = createInsertSchema(contractLineItems).omit({
+  id: true,
+  createdAt: true,
+});
+
+export type InsertContractLineItem = z.infer<typeof insertContractLineItemSchema>;
+export type ContractLineItem = typeof contractLineItems.$inferSelect;
+
+// Ödeme planı tablosu
+export const paymentPlans = pgTable("payment_plans", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  projectId: varchar("project_id").notNull(),
+  contractId: varchar("contract_id"), // Opsiyonel sözleşme bağlantısı
+  title: text("title").notNull(),
+  type: text("type").notNull(), // Gelir veya Gider
+  plannedAmount: decimal("planned_amount", { precision: 15, scale: 2 }).notNull(),
+  actualAmount: decimal("actual_amount", { precision: 15, scale: 2 }).default("0"),
+  plannedDate: date("planned_date").notNull(),
+  actualDate: date("actual_date"),
+  status: text("status").notNull().default("Bekliyor"),
+  description: text("description"),
+  transactionId: varchar("transaction_id"), // Gerçekleşen ödeme ile bağlantı
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const insertPaymentPlanSchema = createInsertSchema(paymentPlans).omit({
+  id: true,
+  createdAt: true,
+});
+
+export type InsertPaymentPlan = z.infer<typeof insertPaymentPlanSchema>;
+export type PaymentPlan = typeof paymentPlans.$inferSelect;
+
+// Dökümanlar tablosu
+export const documents = pgTable("documents", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  projectId: varchar("project_id").notNull(),
+  name: text("name").notNull(),
+  category: text("category").notNull().default("Diğer"),
+  fileUrl: text("file_url").notNull(),
+  fileType: text("file_type"),
+  fileSize: integer("file_size"),
+  description: text("description"),
+  uploadedBy: varchar("uploaded_by"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const insertDocumentSchema = createInsertSchema(documents).omit({
+  id: true,
+  createdAt: true,
+});
+
+export type InsertDocument = z.infer<typeof insertDocumentSchema>;
+export type Document = typeof documents.$inferSelect;
 
 export const users = pgTable("users", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),

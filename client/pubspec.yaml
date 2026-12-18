@@ -27,6 +27,10 @@ dependencies:
   # Yerel tercih kaydı (ör. "beni hatırla")
   shared_preferences: ^2.3.2
 
+  # Sözleşme/döküman dosyası seçimi
+  file_picker: ^8.1.6
+  url_launcher: ^6.3.1
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
