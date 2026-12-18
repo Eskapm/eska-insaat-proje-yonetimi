@@ -3,6 +3,7 @@ import { db, pool } from "./db";
 import {
   type User,
   type InsertUser,
+  type NewUser,
   type Project,
   type InsertProject,
   type Customer,
@@ -23,6 +24,8 @@ import {
   type InsertTask,
   type BudgetItem,
   type InsertBudgetItem,
+  type ProjectComment,
+  type InsertProjectComment,
   users,
   projects,
   customers,
@@ -34,6 +37,7 @@ import {
   progressPayments,
   tasks,
   budgetItems,
+  projectComments,
 } from "./db/schema";
 import session, { type Store } from "express-session";
 import createMemoryStore from "memorystore";
@@ -46,7 +50,10 @@ export interface IStorage {
   // User methods
   getUser(id: string): Promise<User | undefined>;
   getUserByUsername(username: string): Promise<User | undefined>;
-  createUser(user: InsertUser): Promise<User>;
+  createUser(user: NewUser): Promise<User>;
+  getUsers(): Promise<User[]>;
+  updateUser(id: string, user: Partial<NewUser>): Promise<User | undefined>;
+  deleteUser(id: string): Promise<boolean>;
 
   // Project methods
   getProjects(): Promise<Project[]>;
@@ -118,6 +125,10 @@ export interface IStorage {
   updateBudgetItem(id: string, item: Partial<InsertBudgetItem>): Promise<BudgetItem | undefined>;
   deleteBudgetItem(id: string): Promise<boolean>;
 
+  // Project Comment methods
+  getProjectComments(projectId: string): Promise<ProjectComment[]>;
+  createProjectComment(comment: InsertProjectComment & { authorId: string; authorName: string; authorRole: string }): Promise<ProjectComment>;
+
   sessionStore: Store;
 }
 
@@ -149,9 +160,23 @@ export class DatabaseStorage implements IStorage {
     return user;
   }
 
-  async createUser(insertUser: InsertUser): Promise<User> {
+  async createUser(insertUser: NewUser): Promise<User> {
     const [user] = await db.insert(users).values(insertUser).returning();
     return user;
+  }
+
+  async getUsers(): Promise<User[]> {
+    return await db.select().from(users);
+  }
+
+  async updateUser(id: string, user: Partial<NewUser>): Promise<User | undefined> {
+    const [updated] = await db.update(users).set(user).where(eq(users.id, id)).returning();
+    return updated;
+  }
+
+  async deleteUser(id: string): Promise<boolean> {
+    const result = await db.delete(users).where(eq(users.id, id));
+    return result.rowCount ? result.rowCount > 0 : false;
   }
 
   // Project methods
@@ -405,6 +430,18 @@ export class DatabaseStorage implements IStorage {
   async deleteBudgetItem(id: string): Promise<boolean> {
     const result = await db.delete(budgetItems).where(eq(budgetItems.id, id));
     return result.rowCount ? result.rowCount > 0 : false;
+  }
+
+  // Project Comment methods
+  async getProjectComments(projectId: string): Promise<ProjectComment[]> {
+    return await db.select().from(projectComments).where(eq(projectComments.projectId, projectId));
+  }
+
+  async createProjectComment(
+    comment: InsertProjectComment & { authorId: string; authorName: string; authorRole: string },
+  ): Promise<ProjectComment> {
+    const [newComment] = await db.insert(projectComments).values(comment).returning();
+    return newComment;
   }
 }
 

@@ -7,6 +7,7 @@ import '../../core/models/customer.dart';
 import '../../core/models/invoice.dart';
 import '../../core/models/project.dart';
 import '../../core/models/subcontractor.dart';
+import '../auth/auth_state.dart';
 import '../customers/customer_repository.dart';
 import '../projects/project_repository.dart';
 import '../subcontractors/subcontractor_repository.dart';
@@ -45,7 +46,13 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
   }
 
   Future<_ScreenData> _load() async {
-    final results = await Future.wait([_repo.list(), _projectRepo.list(), _customerRepo.list(), _subcontractorRepo.list()]);
+    final isStaff = context.read<AuthState>().currentUser?.isStaff ?? true;
+    final results = await Future.wait([
+      _repo.list(),
+      _projectRepo.list(),
+      isStaff ? _customerRepo.list() : Future.value(<Customer>[]),
+      isStaff ? _subcontractorRepo.list() : Future.value(<Subcontractor>[]),
+    ]);
     return _ScreenData(
       results[0] as List<Invoice>,
       results[1] as List<Project>,
@@ -123,6 +130,7 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isStaff = context.watch<AuthState>().currentUser?.isStaff ?? true;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Faturalar'),
@@ -131,17 +139,19 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
           const SizedBox(width: 8),
         ],
       ),
-      floatingActionButton: FutureBuilder<_ScreenData>(
-        future: _future,
-        builder: (context, snapshot) {
-          if (!snapshot.hasData) return const SizedBox.shrink();
-          return FloatingActionButton.extended(
-            onPressed: () => _create(snapshot.data!),
-            icon: const Icon(Icons.add),
-            label: const Text('Yeni Fatura'),
-          );
-        },
-      ),
+      floatingActionButton: !isStaff
+          ? null
+          : FutureBuilder<_ScreenData>(
+              future: _future,
+              builder: (context, snapshot) {
+                if (!snapshot.hasData) return const SizedBox.shrink();
+                return FloatingActionButton.extended(
+                  onPressed: () => _create(snapshot.data!),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Yeni Fatura'),
+                );
+              },
+            ),
       body: FutureBuilder<_ScreenData>(
         future: _future,
         builder: (context, snapshot) {
@@ -196,8 +206,10 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
                           style: TextStyle(color: _statusColor(inv.status), fontSize: 12, fontWeight: FontWeight.w600),
                         ),
                       ),
-                      IconButton(icon: const Icon(Icons.edit_outlined, size: 20), onPressed: () => _edit(data, inv)),
-                      IconButton(icon: const Icon(Icons.delete_outline, size: 20), onPressed: () => _delete(inv)),
+                      if (isStaff) ...[
+                        IconButton(icon: const Icon(Icons.edit_outlined, size: 20), onPressed: () => _edit(data, inv)),
+                        IconButton(icon: const Icon(Icons.delete_outline, size: 20), onPressed: () => _delete(inv)),
+                      ],
                     ],
                   ),
                 ),

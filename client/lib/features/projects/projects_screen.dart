@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/models/project.dart';
+import '../auth/auth_state.dart';
 import 'project_form_dialog.dart';
 import 'project_repository.dart';
 
@@ -53,6 +54,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isStaff = context.watch<AuthState>().currentUser?.isStaff ?? true;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Projeler'),
@@ -61,11 +63,13 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           const SizedBox(width: 8),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _createProject,
-        icon: const Icon(Icons.add),
-        label: const Text('Yeni Proje'),
-      ),
+      floatingActionButton: !isStaff
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: _createProject,
+              icon: const Icon(Icons.add),
+              label: const Text('Yeni Proje'),
+            ),
       body: FutureBuilder<List<Project>>(
         future: _future,
         builder: (context, snapshot) {

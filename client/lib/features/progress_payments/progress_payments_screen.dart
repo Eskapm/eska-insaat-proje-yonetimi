@@ -6,6 +6,7 @@ import '../../core/api/api_client.dart';
 import '../../core/models/progress_payment.dart';
 import '../../core/models/project.dart';
 import '../../core/models/transaction.dart';
+import '../auth/auth_state.dart';
 import '../projects/project_repository.dart';
 import '../transactions/transaction_repository.dart';
 import 'progress_payment_form_dialog.dart';
@@ -43,7 +44,12 @@ class _ProgressPaymentsScreenState extends State<ProgressPaymentsScreen> {
   }
 
   Future<_ScreenData> _load() async {
-    final results = await Future.wait([_paymentRepo.list(), _projectRepo.list(), _transactionRepo.list()]);
+    final isStaff = context.read<AuthState>().currentUser?.isStaff ?? true;
+    final results = await Future.wait([
+      _paymentRepo.list(),
+      _projectRepo.list(),
+      isStaff ? _transactionRepo.list() : Future.value(<AppTransaction>[]),
+    ]);
     return _ScreenData(
       results[0] as List<ProgressPayment>,
       results[1] as List<Project>,
@@ -92,6 +98,7 @@ class _ProgressPaymentsScreenState extends State<ProgressPaymentsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isStaff = context.watch<AuthState>().currentUser?.isStaff ?? true;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Hakediş'),
@@ -136,12 +143,14 @@ class _ProgressPaymentsScreenState extends State<ProgressPaymentsScreen> {
                         onChanged: (v) => setState(() => _projectFilter = v),
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    FilledButton.icon(
-                      onPressed: () => _createPayment(data),
-                      icon: const Icon(Icons.add),
-                      label: const Text('Yeni Hakediş'),
-                    ),
+                    if (isStaff) ...[
+                      const SizedBox(width: 12),
+                      FilledButton.icon(
+                        onPressed: () => _createPayment(data),
+                        icon: const Icon(Icons.add),
+                        label: const Text('Yeni Hakediş'),
+                      ),
+                    ],
                   ],
                 ),
               ),

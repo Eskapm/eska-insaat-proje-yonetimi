@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../core/api/api_client.dart';
 import '../../core/models/budget_item.dart';
 import '../../core/models/project.dart';
+import '../auth/auth_state.dart';
 import '../projects/project_repository.dart';
 import 'budget_item_form_dialog.dart';
 import 'budget_item_repository.dart';
@@ -96,6 +97,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isStaff = context.watch<AuthState>().currentUser?.isStaff ?? true;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Bütçe'),
@@ -142,12 +144,14 @@ class _BudgetScreenState extends State<BudgetScreen> {
                         onChanged: (v) => setState(() => _projectFilter = v),
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    FilledButton.icon(
-                      onPressed: () => _create(data),
-                      icon: const Icon(Icons.add),
-                      label: const Text('Yeni Kalem'),
-                    ),
+                    if (isStaff) ...[
+                      const SizedBox(width: 12),
+                      FilledButton.icon(
+                        onPressed: () => _create(data),
+                        icon: const Icon(Icons.add),
+                        label: const Text('Yeni Kalem'),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -184,9 +188,11 @@ class _BudgetScreenState extends State<BudgetScreen> {
                                           style: const TextStyle(fontWeight: FontWeight.w600),
                                         ),
                                       ),
-                                      IconButton(
-                                          icon: const Icon(Icons.edit_outlined, size: 20), onPressed: () => _edit(data, item)),
-                                      IconButton(icon: const Icon(Icons.delete_outline, size: 20), onPressed: () => _delete(item)),
+                                      if (isStaff) ...[
+                                        IconButton(
+                                            icon: const Icon(Icons.edit_outlined, size: 20), onPressed: () => _edit(data, item)),
+                                        IconButton(icon: const Icon(Icons.delete_outline, size: 20), onPressed: () => _delete(item)),
+                                      ],
                                     ],
                                   ),
                                   Text(

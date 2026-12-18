@@ -6,6 +6,8 @@ import '../../core/api/api_client.dart';
 import '../../core/models/project.dart';
 import '../../core/models/transaction.dart';
 import '../../core/state/active_project_state.dart';
+import '../auth/auth_state.dart';
+import '../project_comments/project_comments_screen.dart';
 import '../projects/project_form_dialog.dart';
 import '../projects/project_repository.dart';
 import '../transactions/transaction_repository.dart';
@@ -38,9 +40,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<_DashboardData> _load() async {
+    final isStaff = context.read<AuthState>().currentUser?.isStaff ?? true;
     final results = await Future.wait([
       _projectRepo.list(),
-      _transactionRepo.list(),
+      isStaff ? _transactionRepo.list() : Future.value(<AppTransaction>[]),
     ]);
     return _DashboardData(results[0] as List<Project>, results[1] as List<AppTransaction>);
   }
@@ -121,6 +124,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   Widget build(BuildContext context) {
     final activeProjectState = context.watch<ActiveProjectState>();
+    final isStaff = context.watch<AuthState>().currentUser?.isStaff ?? true;
 
     return FutureBuilder<_DashboardData>(
       future: _future,
@@ -156,7 +160,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         final topTransactions = recentTransactions.take(10).toList();
 
         return DefaultTabController(
-          length: 2,
+          length: isStaff ? 2 : 1,
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(20),
             child: Column(
@@ -204,18 +208,32 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 onChanged: (value) => activeProjectState.setActiveProjectId(value),
                               ),
                             ),
-                            if (activeProject != null)
+                            if (activeProject != null) ...[
                               IconButton(
-                                tooltip: 'Seçimi temizle',
-                                icon: const Icon(Icons.close_rounded),
-                                onPressed: () => activeProjectState.setActiveProjectId(null),
+                                tooltip: 'Proje Yorumları',
+                                icon: const Icon(Icons.forum_outlined),
+                                onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                                  builder: (_) => ProjectCommentsScreen(
+                                    projectId: activeProject!.id,
+                                    projectName: activeProject.name,
+                                  ),
+                                )),
                               ),
+                              if (isStaff)
+                                IconButton(
+                                  tooltip: 'Seçimi temizle',
+                                  icon: const Icon(Icons.close_rounded),
+                                  onPressed: () => activeProjectState.setActiveProjectId(null),
+                                ),
+                            ],
                           ],
                         ),
                         if (activeProject != null) ...[
                           const SizedBox(height: 10),
                           Text(
-                            'Tüm modüllerde (Gelir/Gider, Şantiye Defteri, Hakediş) bu proje otomatik olarak seçili olacak.',
+                            isStaff
+                                ? 'Tüm modüllerde (Gelir/Gider, Şantiye Defteri, Hakediş) bu proje otomatik olarak seçili olacak.'
+                                : 'Sadece size açılan modülleri görüntüleyebilirsiniz. Öneri/açıklama yazmak için Yorumlar simgesini kullanın.',
                             style: TextStyle(fontSize: 12.5, color: Colors.grey[600]),
                           ),
                         ],
@@ -247,12 +265,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           icon: const Icon(Icons.print_outlined, size: 18),
                           label: const Text('Yazdır'),
                         ),
-                        const SizedBox(width: 10),
-                        FilledButton.icon(
-                          onPressed: _createProject,
-                          icon: const Icon(Icons.add, size: 18),
-                          label: const Text('Yeni Proje'),
-                        ),
+                        if (isStaff) ...[
+                          const SizedBox(width: 10),
+                          FilledButton.icon(
+                            onPressed: _createProject,
+                            icon: const Icon(Icons.add, size: 18),
+                            label: const Text('Yeni Proje'),
+                          ),
+                        ],
                       ],
                     ),
                   ],
@@ -298,12 +318,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                 ),
                 const SizedBox(height: 28),
-                const TabBar(
+                TabBar(
                   isScrollable: true,
                   tabAlignment: TabAlignment.start,
                   tabs: [
-                    Tab(text: 'Son Eklenen Projeler'),
-                    Tab(text: 'Son İşlemler'),
+                    const Tab(text: 'Son Eklenen Projeler'),
+                    if (isStaff) const Tab(text: 'Son İşlemler'),
                   ],
                 ),
                 const SizedBox(height: 16),
@@ -314,14 +334,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       _RecentProjectsPanel(
                         projects: topProjects,
                         statusColor: _statusColor,
-                        onEdit: _editProject,
-                        onDelete: _deleteProject,
+                        onEdit: isStaff ? _editProject : null,
+                        onDelete: isStaff ? _deleteProject : null,
                       ),
-                      _RecentTransactionsPanel(
-                        transactions: topTransactions,
-                        currency: _currency,
-                        dateFormat: _dateFormat,
-                      ),
+                      if (isStaff)
+                        _RecentTransactionsPanel(
+                          transactions: topTransactions,
+                          currency: _currency,
+                          dateFormat: _dateFormat,
+                        ),
                     ],
                   ),
                 ),
@@ -344,8 +365,8 @@ class _RecentProjectsPanel extends StatelessWidget {
 
   final List<Project> projects;
   final Color Function(String) statusColor;
-  final void Function(Project) onEdit;
-  final void Function(Project) onDelete;
+  final void Function(Project)? onEdit;
+  final void Function(Project)? onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -386,16 +407,18 @@ class _RecentProjectsPanel extends StatelessWidget {
                                         style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
                                       ),
                                     ),
-                                    IconButton(
-                                      icon: const Icon(Icons.edit_outlined, size: 18),
-                                      visualDensity: VisualDensity.compact,
-                                      onPressed: () => onEdit(p),
-                                    ),
-                                    IconButton(
-                                      icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                                      visualDensity: VisualDensity.compact,
-                                      onPressed: () => onDelete(p),
-                                    ),
+                                    if (onEdit != null)
+                                      IconButton(
+                                        icon: const Icon(Icons.edit_outlined, size: 18),
+                                        visualDensity: VisualDensity.compact,
+                                        onPressed: () => onEdit!(p),
+                                      ),
+                                    if (onDelete != null)
+                                      IconButton(
+                                        icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                                        visualDensity: VisualDensity.compact,
+                                        onPressed: () => onDelete!(p),
+                                      ),
                                   ],
                                 ),
                                 Text(p.location ?? '-', style: TextStyle(color: Colors.grey[600], fontSize: 12.5)),

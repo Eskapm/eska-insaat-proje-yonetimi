@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../core/api/api_client.dart';
 import '../../core/models/project.dart';
 import '../../core/models/site_diary.dart';
+import '../auth/auth_state.dart';
 import '../projects/project_repository.dart';
 import 'site_diary_form_dialog.dart';
 import 'site_diary_repository.dart';
@@ -93,6 +94,7 @@ class _SiteDiaryScreenState extends State<SiteDiaryScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isStaff = context.watch<AuthState>().currentUser?.isStaff ?? true;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Şantiye Defteri'),
@@ -136,12 +138,14 @@ class _SiteDiaryScreenState extends State<SiteDiaryScreen> {
                         onChanged: (v) => setState(() => _projectFilter = v),
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    FilledButton.icon(
-                      onPressed: () => _create(data),
-                      icon: const Icon(Icons.add),
-                      label: const Text('Yeni Günlük'),
-                    ),
+                    if (isStaff) ...[
+                      const SizedBox(width: 12),
+                      FilledButton.icon(
+                        onPressed: () => _create(data),
+                        icon: const Icon(Icons.add),
+                        label: const Text('Yeni Günlük'),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -168,8 +172,10 @@ class _SiteDiaryScreenState extends State<SiteDiaryScreen> {
                                           style: const TextStyle(fontWeight: FontWeight.w600),
                                         ),
                                       ),
-                                      IconButton(icon: const Icon(Icons.edit_outlined, size: 20), onPressed: () => _edit(data, e)),
-                                      IconButton(icon: const Icon(Icons.delete_outline, size: 20), onPressed: () => _delete(e)),
+                                      if (isStaff) ...[
+                                        IconButton(icon: const Icon(Icons.edit_outlined, size: 20), onPressed: () => _edit(data, e)),
+                                        IconButton(icon: const Icon(Icons.delete_outline, size: 20), onPressed: () => _delete(e)),
+                                      ],
                                     ],
                                   ),
                                   if (e.weather != null)

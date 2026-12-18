@@ -46,6 +46,22 @@ export const progressPaymentStatusEnum = ["Bekliyor", "Kısmi Ödendi", "Ödendi
 // Bütçe kalemi durumları
 export const budgetItemStatusEnum = ["Başlamadı", "Devam Ediyor", "Tamamlandı"] as const;
 
+// Kullanıcı rolleri — "staff": şirket personeli (tam erişim), "customer": kısıtlı,
+// yalnızca kendi proje(ler)ine ve izin verilen modüllere salt-okunur erişimi olan müşteri hesabı.
+export const userRoleEnum = ["staff", "customer"] as const;
+
+// Müşteri hesaplarına açılabilecek modüller (salt okunur + yorum yazabilir).
+// Gelir/Gider gibi dahili finansal defterler bilinçli olarak dışarıda bırakıldı.
+export const customerModuleKeys = [
+  "puantaj",
+  "santiye_defteri",
+  "hakedis",
+  "faturalar",
+  "butce",
+  "is_programi",
+] as const;
+export type CustomerModuleKey = (typeof customerModuleKeys)[number];
+
 // Projeler tablosu
 export const projects = pgTable("projects", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -239,6 +255,9 @@ export const users = pgTable("users", {
   companyName: text("company_name"),
   country: text("country"),
   city: text("city"),
+  role: text("role").notNull().default("staff"), // staff | customer
+  customerId: varchar("customer_id"), // role=customer için bağlı olduğu Müşteri kaydı
+  visibleModules: jsonb("visible_modules").default(sql`'[]'::jsonb`), // role=customer için görebileceği modüller
   createdAt: timestamp("created_at").defaultNow(),
 });
 
@@ -253,10 +272,50 @@ export const insertUserSchema = createInsertSchema(users).pick({
 });
 
 export type InsertUser = z.infer<typeof insertUserSchema>;
+export type NewUser = typeof users.$inferInsert;
 export type User = typeof users.$inferSelect;
 
 // Public user type (without password) - safe to send to client
 export type PublicUser = Omit<User, "password">;
+
+// Takım Yönetimi ekranından yeni personel veya müşteri hesabı oluşturma/güncelleme girdisi
+export const teamMemberInputSchema = z.object({
+  username: z.string().trim().min(3).max(64),
+  password: z.string().min(8).max(200),
+  fullName: z.string().trim().min(1).max(200),
+  email: z.string().trim().email().max(200).optional().or(z.literal("")),
+  role: z.enum(userRoleEnum),
+  customerId: z.string().trim().min(1).optional().nullable(),
+  visibleModules: z.array(z.enum(customerModuleKeys)).optional(),
+});
+
+export const teamMemberUpdateSchema = teamMemberInputSchema.partial();
+
+export type TeamMemberInput = z.infer<typeof teamMemberInputSchema>;
+export type TeamMemberUpdate = z.infer<typeof teamMemberUpdateSchema>;
+
+// Proje Yorumları — müşterilerin kendi projelerine öneri/açıklama yazabildiği,
+// personelin de görebildiği paylaşılan not akışı.
+export const projectComments = pgTable("project_comments", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  projectId: varchar("project_id").notNull(),
+  authorId: varchar("author_id").notNull(),
+  authorName: text("author_name").notNull(),
+  authorRole: text("author_role").notNull(),
+  body: text("body").notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const insertProjectCommentSchema = createInsertSchema(projectComments).omit({
+  id: true,
+  authorId: true,
+  authorName: true,
+  authorRole: true,
+  createdAt: true,
+});
+
+export type InsertProjectComment = z.infer<typeof insertProjectCommentSchema>;
+export type ProjectComment = typeof projectComments.$inferSelect;
 
 // Puantaj (Günlük işçi çalışma kayıtları) tablosu
 export const timesheets = pgTable("timesheets", {

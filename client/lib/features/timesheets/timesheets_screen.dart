@@ -5,6 +5,7 @@ import '../../core/api/api_client.dart';
 import '../../core/models/project.dart';
 import '../../core/models/subcontractor.dart';
 import '../../core/models/timesheet.dart';
+import '../auth/auth_state.dart';
 import '../projects/project_repository.dart';
 import '../subcontractors/subcontractor_repository.dart';
 import 'timesheet_form_dialog.dart';
@@ -39,7 +40,12 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
   }
 
   Future<_ScreenData> _load() async {
-    final results = await Future.wait([_repo.list(), _projectRepo.list(), _subcontractorRepo.list()]);
+    final isStaff = context.read<AuthState>().currentUser?.isStaff ?? true;
+    final results = await Future.wait([
+      _repo.list(),
+      _projectRepo.list(),
+      isStaff ? _subcontractorRepo.list() : Future.value(<Subcontractor>[]),
+    ]);
     return _ScreenData(
       results[0] as List<Timesheet>,
       results[1] as List<Project>,
@@ -114,6 +120,7 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isStaff = context.watch<AuthState>().currentUser?.isStaff ?? true;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Puantaj'),
@@ -158,12 +165,14 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
                         onChanged: (v) => setState(() => _projectFilter = v),
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    FilledButton.icon(
-                      onPressed: () => _create(data),
-                      icon: const Icon(Icons.add),
-                      label: const Text('Yeni Kayıt'),
-                    ),
+                    if (isStaff) ...[
+                      const SizedBox(width: 12),
+                      FilledButton.icon(
+                        onPressed: () => _create(data),
+                        icon: const Icon(Icons.add),
+                        label: const Text('Yeni Kayıt'),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -189,13 +198,15 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
                                 '${t.date}  •  ${t.workerCount} işçi  •  ${t.hours} saat'
                                 '${subName != null ? '  •  $subName' : ''}',
                               ),
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  IconButton(icon: const Icon(Icons.edit_outlined, size: 20), onPressed: () => _edit(data, t)),
-                                  IconButton(icon: const Icon(Icons.delete_outline, size: 20), onPressed: () => _delete(t)),
-                                ],
-                              ),
+                              trailing: isStaff
+                                  ? Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        IconButton(icon: const Icon(Icons.edit_outlined, size: 20), onPressed: () => _edit(data, t)),
+                                        IconButton(icon: const Icon(Icons.delete_outline, size: 20), onPressed: () => _delete(t)),
+                                      ],
+                                    )
+                                  : null,
                             ),
                           );
                         },

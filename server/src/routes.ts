@@ -1,7 +1,7 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
-import { setupAuth } from "./auth";
+import { setupAuth, hashPassword } from "./auth";
 import {
   insertProjectSchema,
   insertCustomerSchema,
@@ -13,7 +13,12 @@ import {
   insertProgressPaymentSchema,
   insertTaskSchema,
   insertBudgetItemSchema,
+  insertProjectCommentSchema,
+  teamMemberInputSchema,
+  teamMemberUpdateSchema,
   type InsertProgressPayment,
+  type CustomerModuleKey,
+  type User,
 } from "./db/schema";
 import { ZodError, z } from "zod";
 import { computeProgressPayment, calculateRemainingAdvance, type TransactionAmount } from "./lib/hakedis";
@@ -80,6 +85,48 @@ function requireAuth(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
+// Sadece personel (role !== "customer") erişebilir — tüm yazma uçları ve
+// müşterilere hiç açılmayan varlıklar (müşteriler, taşeronlar, gelir/gider) bununla korunur.
+function requireStaff(req: Request, res: Response, next: NextFunction) {
+  if (!req.isAuthenticated()) {
+    return res.status(401).send("Giriş yapmanız gerekiyor");
+  }
+  if ((req.user as User).role === "customer") {
+    return res.status(403).send("Bu işlem için yetkiniz yok");
+  }
+  next();
+}
+
+// Müşteri hesabının görebileceği proje id'leri — kendi Customer kaydına bağlı projeler.
+async function customerProjectIds(user: User): Promise<Set<string>> {
+  if (!user.customerId) return new Set();
+  const allProjects = await storage.getProjects();
+  return new Set(allProjects.filter((p) => p.customerId === user.customerId).map((p) => p.id));
+}
+
+// Personel için her zaman geçer; müşteri için sadece kendisine açılan modüllerde geçer.
+function allowCustomerModule(moduleKey: CustomerModuleKey) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (!req.isAuthenticated()) {
+      return res.status(401).send("Giriş yapmanız gerekiyor");
+    }
+    const user = req.user as User;
+    if (user.role !== "customer") {
+      return next();
+    }
+    const visibleModules = Array.isArray(user.visibleModules) ? (user.visibleModules as string[]) : [];
+    if (!visibleModules.includes(moduleKey)) {
+      return res.status(403).send("Bu modüle erişiminiz yok");
+    }
+    next();
+  };
+}
+
+function stripPassword(user: User) {
+  const { password: _password, ...rest } = user;
+  return rest;
+}
+
 export async function registerRoutes(app: Express): Promise<Server> {
   // Setup authentication routes: /api/register, /api/login, /api/logout, /api/user
   setupAuth(app);
@@ -88,6 +135,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/projects", requireAuth, async (req, res) => {
     try {
       const projects = await storage.getProjects();
+      const user = req.user as User;
+      if (user.role === "customer") {
+        const allowedIds = await customerProjectIds(user);
+        return res.json(projects.filter((p) => allowedIds.has(p.id)));
+      }
       res.json(projects);
     } catch (error) {
       res.status(500).send("Projeler yüklenirken hata oluştu");
@@ -100,13 +152,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!project) {
         return res.status(404).send("Proje bulunamadı");
       }
+      const user = req.user as User;
+      if (user.role === "customer") {
+        const allowedIds = await customerProjectIds(user);
+        if (!allowedIds.has(project.id)) {
+          return res.status(403).send("Bu projeye erişiminiz yok");
+        }
+      }
       res.json(project);
     } catch (error) {
       res.status(500).send("Proje yüklenirken hata oluştu");
     }
   });
 
-  app.post("/api/projects", requireAuth, async (req, res) => {
+  app.post("/api/projects", requireStaff, async (req, res) => {
     try {
       const validatedData = insertProjectSchema.parse(req.body);
       const project = await storage.createProject(validatedData);
@@ -119,7 +178,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.patch("/api/projects/:id", requireAuth, async (req, res) => {
+  app.patch("/api/projects/:id", requireStaff, async (req, res) => {
     try {
       const validatedData = insertProjectSchema.partial().parse(req.body);
       const project = await storage.updateProject(req.params.id, validatedData);
@@ -135,7 +194,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.delete("/api/projects/:id", requireAuth, async (req, res) => {
+  app.delete("/api/projects/:id", requireStaff, async (req, res) => {
     try {
       const success = await storage.deleteProject(req.params.id);
       if (!success) {
@@ -148,7 +207,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Customer routes
-  app.get("/api/customers", requireAuth, async (req, res) => {
+  app.get("/api/customers", requireStaff, async (req, res) => {
     try {
       const customers = await storage.getCustomers();
       res.json(customers);
@@ -157,7 +216,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/customers", requireAuth, async (req, res) => {
+  app.post("/api/customers", requireStaff, async (req, res) => {
     try {
       const validatedData = insertCustomerSchema.parse(req.body);
       const customer = await storage.createCustomer(validatedData);
@@ -170,7 +229,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.patch("/api/customers/:id", requireAuth, async (req, res) => {
+  app.patch("/api/customers/:id", requireStaff, async (req, res) => {
     try {
       const validatedData = insertCustomerSchema.partial().parse(req.body);
       const customer = await storage.updateCustomer(req.params.id, validatedData);
@@ -186,7 +245,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.delete("/api/customers/:id", requireAuth, async (req, res) => {
+  app.delete("/api/customers/:id", requireStaff, async (req, res) => {
     try {
       const success = await storage.deleteCustomer(req.params.id);
       if (!success) {
@@ -199,7 +258,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Subcontractor routes
-  app.get("/api/subcontractors", requireAuth, async (req, res) => {
+  app.get("/api/subcontractors", requireStaff, async (req, res) => {
     try {
       const subcontractors = await storage.getSubcontractors();
       res.json(subcontractors);
@@ -208,7 +267,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/subcontractors", requireAuth, async (req, res) => {
+  app.post("/api/subcontractors", requireStaff, async (req, res) => {
     try {
       const validatedData = insertSubcontractorSchema.parse(req.body);
       const subcontractor = await storage.createSubcontractor(validatedData);
@@ -221,7 +280,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.patch("/api/subcontractors/:id", requireAuth, async (req, res) => {
+  app.patch("/api/subcontractors/:id", requireStaff, async (req, res) => {
     try {
       const validatedData = insertSubcontractorSchema.partial().parse(req.body);
       const subcontractor = await storage.updateSubcontractor(req.params.id, validatedData);
@@ -237,7 +296,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.delete("/api/subcontractors/:id", requireAuth, async (req, res) => {
+  app.delete("/api/subcontractors/:id", requireStaff, async (req, res) => {
     try {
       const success = await storage.deleteSubcontractor(req.params.id);
       if (!success) {
@@ -250,7 +309,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Transaction routes
-  app.get("/api/transactions", requireAuth, async (req, res) => {
+  app.get("/api/transactions", requireStaff, async (req, res) => {
     try {
       const transactions = await storage.getTransactions();
       res.json(transactions);
@@ -259,7 +318,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/transactions", requireAuth, async (req, res) => {
+  app.post("/api/transactions", requireStaff, async (req, res) => {
     try {
       const validatedData = insertTransactionSchema.parse(req.body);
       const transaction = await storage.createTransaction(validatedData);
@@ -272,7 +331,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.patch("/api/transactions/:id", requireAuth, async (req, res) => {
+  app.patch("/api/transactions/:id", requireStaff, async (req, res) => {
     try {
       const validatedData = insertTransactionSchema.partial().parse(req.body);
       const transaction = await storage.updateTransaction(req.params.id, validatedData);
@@ -288,7 +347,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.delete("/api/transactions/:id", requireAuth, async (req, res) => {
+  app.delete("/api/transactions/:id", requireStaff, async (req, res) => {
     try {
       const success = await storage.deleteTransaction(req.params.id);
       if (!success) {
@@ -301,16 +360,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Site Diary routes
-  app.get("/api/site-diary", requireAuth, async (req, res) => {
+  app.get("/api/site-diary", allowCustomerModule("santiye_defteri"), async (req, res) => {
     try {
       const entries = await storage.getSiteDiaryEntries();
+      const user = req.user as User;
+      if (user.role === "customer") {
+        const allowedIds = await customerProjectIds(user);
+        return res.json(entries.filter((e) => allowedIds.has(e.projectId)));
+      }
       res.json(entries);
     } catch (error) {
       res.status(500).send("Şantiye defteri yüklenirken hata oluştu");
     }
   });
 
-  app.post("/api/site-diary", requireAuth, async (req, res) => {
+  app.post("/api/site-diary", requireStaff, async (req, res) => {
     try {
       const validatedData = insertSiteDiarySchema.parse(req.body);
       const entry = await storage.createSiteDiaryEntry(validatedData);
@@ -323,7 +387,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.patch("/api/site-diary/:id", requireAuth, async (req, res) => {
+  app.patch("/api/site-diary/:id", requireStaff, async (req, res) => {
     try {
       const validatedData = insertSiteDiarySchema.partial().parse(req.body);
       const entry = await storage.updateSiteDiaryEntry(req.params.id, validatedData);
@@ -339,7 +403,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.delete("/api/site-diary/:id", requireAuth, async (req, res) => {
+  app.delete("/api/site-diary/:id", requireStaff, async (req, res) => {
     try {
       const success = await storage.deleteSiteDiaryEntry(req.params.id);
       if (!success) {
@@ -352,16 +416,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Timesheet (Puantaj) routes
-  app.get("/api/timesheets", requireAuth, async (req, res) => {
+  app.get("/api/timesheets", allowCustomerModule("puantaj"), async (req, res) => {
     try {
       const timesheets = await storage.getTimesheets();
+      const user = req.user as User;
+      if (user.role === "customer") {
+        const allowedIds = await customerProjectIds(user);
+        return res.json(timesheets.filter((t) => allowedIds.has(t.projectId)));
+      }
       res.json(timesheets);
     } catch (error) {
       res.status(500).send("Puantaj kayıtları yüklenirken hata oluştu");
     }
   });
 
-  app.post("/api/timesheets", requireAuth, async (req, res) => {
+  app.post("/api/timesheets", requireStaff, async (req, res) => {
     try {
       const validatedData = insertTimesheetSchema.parse(req.body);
       const timesheet = await storage.createTimesheet(validatedData);
@@ -374,7 +443,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.patch("/api/timesheets/:id", requireAuth, async (req, res) => {
+  app.patch("/api/timesheets/:id", requireStaff, async (req, res) => {
     try {
       const validatedData = insertTimesheetSchema.partial().parse(req.body);
       const timesheet = await storage.updateTimesheet(req.params.id, validatedData);
@@ -390,7 +459,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.delete("/api/timesheets/:id", requireAuth, async (req, res) => {
+  app.delete("/api/timesheets/:id", requireStaff, async (req, res) => {
     try {
       const success = await storage.deleteTimesheet(req.params.id);
       if (!success) {
@@ -403,16 +472,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Invoice routes
-  app.get("/api/invoices", requireAuth, async (req, res) => {
+  app.get("/api/invoices", allowCustomerModule("faturalar"), async (req, res) => {
     try {
       const invoices = await storage.getInvoices();
+      const user = req.user as User;
+      if (user.role === "customer") {
+        const allowedIds = await customerProjectIds(user);
+        return res.json(invoices.filter((i) => i.projectId && allowedIds.has(i.projectId)));
+      }
       res.json(invoices);
     } catch (error) {
       res.status(500).send("Faturalar yüklenirken hata oluştu");
     }
   });
 
-  app.post("/api/invoices", requireAuth, async (req, res) => {
+  app.post("/api/invoices", requireStaff, async (req, res) => {
     try {
       const validatedData = insertInvoiceSchema.parse(req.body);
       const invoice = await storage.createInvoice(validatedData);
@@ -427,7 +501,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.patch("/api/invoices/:id", requireAuth, async (req, res) => {
+  app.patch("/api/invoices/:id", requireStaff, async (req, res) => {
     try {
       const validatedData = insertInvoiceSchema.partial().parse(req.body);
       const invoice = await storage.updateInvoice(req.params.id, validatedData);
@@ -443,7 +517,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.delete("/api/invoices/:id", requireAuth, async (req, res) => {
+  app.delete("/api/invoices/:id", requireStaff, async (req, res) => {
     try {
       const success = await storage.deleteInvoice(req.params.id);
       if (!success) {
@@ -456,16 +530,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Task routes (İş Programı Görevleri)
-  app.get("/api/tasks", requireAuth, async (req, res) => {
+  app.get("/api/tasks", allowCustomerModule("is_programi"), async (req, res) => {
     try {
       const tasks = await storage.getTasks();
+      const user = req.user as User;
+      if (user.role === "customer") {
+        const allowedIds = await customerProjectIds(user);
+        return res.json(tasks.filter((t) => t.projectId && allowedIds.has(t.projectId)));
+      }
       res.json(tasks);
     } catch (error) {
       res.status(500).send("Görevler yüklenirken hata oluştu");
     }
   });
 
-  app.post("/api/tasks", requireAuth, async (req, res) => {
+  app.post("/api/tasks", requireStaff, async (req, res) => {
     try {
       const validatedData = insertTaskSchema.parse(req.body);
       const task = await storage.createTask(validatedData);
@@ -480,7 +559,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.patch("/api/tasks/:id", requireAuth, async (req, res) => {
+  app.patch("/api/tasks/:id", requireStaff, async (req, res) => {
     try {
       const validatedData = insertTaskSchema.partial().parse(req.body);
       const task = await storage.updateTask(req.params.id, validatedData);
@@ -496,7 +575,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.delete("/api/tasks/:id", requireAuth, async (req, res) => {
+  app.delete("/api/tasks/:id", requireStaff, async (req, res) => {
     try {
       const success = await storage.deleteTask(req.params.id);
       if (!success) {
@@ -509,16 +588,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Progress Payment routes (Hakediş)
-  app.get("/api/progress-payments", requireAuth, async (req, res) => {
+  app.get("/api/progress-payments", allowCustomerModule("hakedis"), async (req, res) => {
     try {
       const payments = await storage.getProgressPayments();
+      const user = req.user as User;
+      if (user.role === "customer") {
+        const allowedIds = await customerProjectIds(user);
+        return res.json(payments.filter((p) => allowedIds.has(p.projectId)));
+      }
       res.json(payments);
     } catch (error) {
       res.status(500).send("Hakediş kayıtları yüklenirken hata oluştu");
     }
   });
 
-  app.post("/api/progress-payments", requireAuth, async (req, res) => {
+  app.post("/api/progress-payments", requireStaff, async (req, res) => {
     try {
       const parsed = progressPaymentInputSchema.parse(req.body);
       const values = await buildProgressPaymentValues(parsed);
@@ -546,7 +630,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.patch("/api/progress-payments/:id", requireAuth, async (req, res) => {
+  app.patch("/api/progress-payments/:id", requireStaff, async (req, res) => {
     try {
       const oldPayment = await storage.getProgressPayment(req.params.id);
       if (!oldPayment) {
@@ -596,7 +680,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.delete("/api/progress-payments/:id", requireAuth, async (req, res) => {
+  app.delete("/api/progress-payments/:id", requireStaff, async (req, res) => {
     try {
       // Hakediş silinmeden önce bağlı transaction'ları al
       const payment = await storage.getProgressPayment(req.params.id);
@@ -620,21 +704,33 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Budget Item routes
-  app.get("/api/budget-items", requireAuth, async (req, res) => {
+  app.get("/api/budget-items", allowCustomerModule("butce"), async (req, res) => {
     try {
       const projectId = req.query.projectId as string | undefined;
       const items = await storage.getBudgetItems(projectId);
+      const user = req.user as User;
+      if (user.role === "customer") {
+        const allowedIds = await customerProjectIds(user);
+        return res.json(items.filter((i) => allowedIds.has(i.projectId)));
+      }
       res.json(items);
     } catch (error) {
       res.status(500).send("Bütçe kalemleri yüklenirken hata oluştu");
     }
   });
 
-  app.get("/api/budget-items/:id", requireAuth, async (req, res) => {
+  app.get("/api/budget-items/:id", allowCustomerModule("butce"), async (req, res) => {
     try {
       const item = await storage.getBudgetItem(req.params.id);
       if (!item) {
         return res.status(404).send("Bütçe kalemi bulunamadı");
+      }
+      const user = req.user as User;
+      if (user.role === "customer") {
+        const allowedIds = await customerProjectIds(user);
+        if (!allowedIds.has(item.projectId)) {
+          return res.status(403).send("Bu bütçe kalemine erişiminiz yok");
+        }
       }
       res.json(item);
     } catch (error) {
@@ -642,7 +738,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/budget-items", requireAuth, async (req, res) => {
+  app.post("/api/budget-items", requireStaff, async (req, res) => {
     try {
       const validatedData = insertBudgetItemSchema.parse(req.body);
       const item = await storage.createBudgetItem(validatedData);
@@ -655,7 +751,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.patch("/api/budget-items/:id", requireAuth, async (req, res) => {
+  app.patch("/api/budget-items/:id", requireStaff, async (req, res) => {
     try {
       const validatedData = insertBudgetItemSchema.partial().parse(req.body);
       const item = await storage.updateBudgetItem(req.params.id, validatedData);
@@ -671,7 +767,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.delete("/api/budget-items/:id", requireAuth, async (req, res) => {
+  app.delete("/api/budget-items/:id", requireStaff, async (req, res) => {
     try {
       const success = await storage.deleteBudgetItem(req.params.id);
       if (!success) {
@@ -680,6 +776,127 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.sendStatus(204);
     } catch (error) {
       res.status(500).send("Bütçe kalemi silinirken hata oluştu");
+    }
+  });
+
+  // Takım Yönetimi routes — personel ve müşteri portalı hesaplarının yönetimi
+  app.get("/api/team", requireStaff, async (req, res) => {
+    try {
+      const allUsers = await storage.getUsers();
+      res.json(allUsers.map(stripPassword));
+    } catch (error) {
+      res.status(500).send("Kullanıcılar yüklenirken hata oluştu");
+    }
+  });
+
+  app.post("/api/team", requireStaff, async (req, res) => {
+    try {
+      const parsed = teamMemberInputSchema.parse(req.body);
+      const existing = await storage.getUserByUsername(parsed.username);
+      if (existing) {
+        return res.status(400).send("Bu kullanıcı adı zaten kullanılıyor");
+      }
+      const hashedPassword = await hashPassword(parsed.password);
+      const user = await storage.createUser({
+        username: parsed.username,
+        password: hashedPassword,
+        fullName: parsed.fullName,
+        email: parsed.email || null,
+        role: parsed.role,
+        customerId: parsed.role === "customer" ? parsed.customerId ?? null : null,
+        visibleModules: parsed.role === "customer" ? parsed.visibleModules ?? [] : [],
+      });
+      res.status(201).json(stripPassword(user));
+    } catch (error: any) {
+      if (error instanceof ZodError) {
+        return res.status(400).send(error.message || "Geçersiz kullanıcı verisi");
+      }
+      res.status(500).send("Kullanıcı oluşturulurken hata oluştu");
+    }
+  });
+
+  app.patch("/api/team/:id", requireStaff, async (req, res) => {
+    try {
+      const parsed = teamMemberUpdateSchema.parse(req.body);
+      const updates: Record<string, unknown> = { ...parsed };
+      if (parsed.password) {
+        updates.password = await hashPassword(parsed.password);
+      } else {
+        delete updates.password;
+      }
+      if (parsed.role === "staff") {
+        updates.customerId = null;
+        updates.visibleModules = [];
+      }
+      const user = await storage.updateUser(req.params.id, updates);
+      if (!user) {
+        return res.status(404).send("Kullanıcı bulunamadı");
+      }
+      res.json(stripPassword(user));
+    } catch (error: any) {
+      if (error instanceof ZodError) {
+        return res.status(400).send(error.message || "Geçersiz kullanıcı verisi");
+      }
+      res.status(500).send("Kullanıcı güncellenirken hata oluştu");
+    }
+  });
+
+  app.delete("/api/team/:id", requireStaff, async (req, res) => {
+    try {
+      if (req.params.id === (req.user as User).id) {
+        return res.status(400).send("Kendi hesabınızı silemezsiniz");
+      }
+      const success = await storage.deleteUser(req.params.id);
+      if (!success) {
+        return res.status(404).send("Kullanıcı bulunamadı");
+      }
+      res.sendStatus(204);
+    } catch (error) {
+      res.status(500).send("Kullanıcı silinirken hata oluştu");
+    }
+  });
+
+  // Proje Yorumları — müşteri hesapları kendi projelerine öneri/açıklama yazabilir,
+  // personel her projenin yorumlarını görebilir.
+  app.get("/api/projects/:projectId/comments", requireAuth, async (req, res) => {
+    try {
+      const user = req.user as User;
+      if (user.role === "customer") {
+        const allowedIds = await customerProjectIds(user);
+        if (!allowedIds.has(req.params.projectId)) {
+          return res.status(403).send("Bu projeye erişiminiz yok");
+        }
+      }
+      const comments = await storage.getProjectComments(req.params.projectId);
+      res.json(comments);
+    } catch (error) {
+      res.status(500).send("Yorumlar yüklenirken hata oluştu");
+    }
+  });
+
+  app.post("/api/projects/:projectId/comments", requireAuth, async (req, res) => {
+    try {
+      const user = req.user as User;
+      if (user.role === "customer") {
+        const allowedIds = await customerProjectIds(user);
+        if (!allowedIds.has(req.params.projectId)) {
+          return res.status(403).send("Bu projeye erişiminiz yok");
+        }
+      }
+      const { body } = insertProjectCommentSchema.pick({ body: true }).parse(req.body);
+      const comment = await storage.createProjectComment({
+        projectId: req.params.projectId,
+        body,
+        authorId: user.id,
+        authorName: user.fullName || user.username,
+        authorRole: user.role,
+      });
+      res.status(201).json(comment);
+    } catch (error: any) {
+      if (error instanceof ZodError) {
+        return res.status(400).send(error.message || "Geçersiz yorum verisi");
+      }
+      res.status(500).send("Yorum oluşturulurken hata oluştu");
     }
   });
 

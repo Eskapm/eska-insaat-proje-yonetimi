@@ -15,6 +15,7 @@ import '../reports/reports_screen.dart';
 import '../site_diary/site_diary_screen.dart';
 import '../subcontractors/subcontractors_screen.dart';
 import '../tasks/tasks_screen.dart';
+import '../team/team_screen.dart';
 import '../timesheets/timesheets_screen.dart';
 import '../transactions/transactions_screen.dart';
 import 'nav_items.dart';
@@ -28,10 +29,11 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   int _selected = 0;
+
   bool _sidebarVisible = true;
 
-  Widget _pageFor(int index) {
-    switch (navItems[index].label) {
+  Widget _pageFor(NavItem item) {
+    switch (item.label) {
       case 'Ana Sayfa':
         return const DashboardScreen();
       case 'Projeler':
@@ -56,18 +58,23 @@ class _AppShellState extends State<AppShell> {
         return const TasksScreen();
       case 'Raporlar':
         return const ReportsScreen();
+      case 'Takım Yönetimi':
+        return const TeamScreen();
       default:
-        return PlaceholderScreen(title: navItems[index].label);
+        return PlaceholderScreen(title: item.label);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final user = context.watch<AuthState>().currentUser;
+    final items = visibleNavItems(user);
+    final selected = _selected < items.length ? _selected : 0;
     final isNarrow = MediaQuery.of(context).size.width < 900;
 
     final sidebar = _Sidebar(
-      selected: _selected,
+      items: items,
+      selected: selected,
       onSelect: (i) => setState(() => _selected = i),
       userLabel: user?.fullName ?? user?.username ?? '',
       companyLabel: user?.companyName,
@@ -79,7 +86,7 @@ class _AppShellState extends State<AppShell> {
           onToggleSidebar: () => setState(() => _sidebarVisible = !_sidebarVisible),
         ),
         const Divider(height: 1),
-        Expanded(child: _pageFor(_selected)),
+        Expanded(child: _pageFor(items[selected])),
       ],
     );
 
@@ -151,12 +158,14 @@ class _TopHeaderBar extends StatelessWidget {
 
 class _Sidebar extends StatelessWidget {
   const _Sidebar({
+    required this.items,
     required this.selected,
     required this.onSelect,
     required this.userLabel,
     required this.companyLabel,
   });
 
+  final List<NavItem> items;
   final int selected;
   final ValueChanged<int> onSelect;
   final String userLabel;
@@ -184,9 +193,9 @@ class _Sidebar extends StatelessWidget {
           Expanded(
             child: ListView.builder(
               padding: const EdgeInsets.symmetric(vertical: 8),
-              itemCount: navItems.length,
+              itemCount: items.length,
               itemBuilder: (context, index) {
-                final item = navItems[index];
+                final item = items[index];
                 final isActive = index == selected;
                 final tile = Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
