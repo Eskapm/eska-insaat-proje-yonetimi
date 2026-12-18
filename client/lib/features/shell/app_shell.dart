@@ -189,8 +189,15 @@ class _Sidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Logo her zaman net görünsün diye kenar menü de (tema ne olursa olsun)
+    // sabit açık tonda tutulur; bu yüzden üzerindeki yazı/ikon renkleri de
+    // sabit koyu/gri tonlarla ayarlanır.
+    const background = Color(0xFFF3F4F6);
+    const foreground = Color(0xFF111827);
+    const inactive = Color(0xFF6B7280);
+    const divider = Color(0xFFE5E7EB);
     return Container(
-      color: AppTheme.sidebarBg,
+      color: background,
       child: Column(
         children: [
           const SizedBox(height: 20),
@@ -201,11 +208,11 @@ class _Sidebar extends StatelessWidget {
             child: Text(
               'İnşaat Proje Yönetim Sistemi',
               textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w500),
+              style: TextStyle(color: foreground, fontSize: 11.5, fontWeight: FontWeight.w500),
             ),
           ),
           const SizedBox(height: 16),
-          const Divider(color: Color(0xFF1F2937), height: 1),
+          const Divider(color: divider, height: 1),
           Expanded(
             child: ListView.builder(
               padding: const EdgeInsets.symmetric(vertical: 8),
@@ -216,7 +223,7 @@ class _Sidebar extends StatelessWidget {
                 final tile = Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
                   child: Material(
-                    color: isActive ? AppTheme.sidebarBgActive : Colors.transparent,
+                    color: isActive ? AppTheme.primary.withValues(alpha: 0.1) : Colors.transparent,
                     borderRadius: BorderRadius.circular(8),
                     child: InkWell(
                       borderRadius: BorderRadius.circular(8),
@@ -225,13 +232,13 @@ class _Sidebar extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
                         child: Row(
                           children: [
-                            Icon(item.icon, size: 19, color: isActive ? Colors.white : const Color(0xFF9CA3AF)),
+                            Icon(item.icon, size: 19, color: isActive ? AppTheme.primary : inactive),
                             const SizedBox(width: 12),
                             Expanded(
                               child: Text(
                                 item.label,
                                 style: TextStyle(
-                                  color: isActive ? Colors.white : const Color(0xFF9CA3AF),
+                                  color: isActive ? AppTheme.primary : inactive,
                                   fontSize: 13.5,
                                   fontWeight: isActive ? FontWeight.w600 : FontWeight.normal,
                                 ),
@@ -268,7 +275,7 @@ class _Sidebar extends StatelessWidget {
               },
             ),
           ),
-          const Divider(color: Color(0xFF1F2937), height: 1),
+          const Divider(color: divider, height: 1),
           Padding(
             padding: const EdgeInsets.all(16),
             child: Row(
@@ -288,14 +295,14 @@ class _Sidebar extends StatelessWidget {
                         userLabel,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
+                        style: const TextStyle(color: foreground, fontSize: 13, fontWeight: FontWeight.w600),
                       ),
                       if (companyLabel != null && companyLabel!.isNotEmpty)
                         Text(
                           companyLabel!,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: Color(0xFF9CA3AF), fontSize: 11.5),
+                          style: const TextStyle(color: inactive, fontSize: 11.5),
                         ),
                     ],
                   ),
