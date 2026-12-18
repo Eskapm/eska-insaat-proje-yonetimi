@@ -72,6 +72,32 @@ bağlanır. Yani aynı Windows PC'de sunucuyu da çalıştırmanız gerekir:
 3. Sunucu çalışırken kurduğunuz Eska Yapı uygulamasını açıp davet kodunuzla
    (`.env`'deki `REGISTRATION_SECRET`) kayıt olun.
 
+### Sunucuyu Windows servisi olarak çalıştırma (önerilen)
+
+`npm run dev` komutunu her seferinde elle çalıştırmak yerine, sunucuyu
+PostgreSQL gibi PC açıldığında kendiliğinden başlayan kalıcı bir Windows
+servisi yapabilirsiniz. Yönetici (Administrator) olarak açılmış bir
+PowerShell'de, `server` klasöründe:
+
+```powershell
+npm install
+npm run build
+npm run service:install
+```
+
+Bu, `EskaYapiSunucusu` adında bir Windows servisi kurar ve başlatır. Durumunu
+kontrol etmek için:
+
+```powershell
+Get-Service EskaYapiSunucusu
+```
+
+Servisi kaldırmak isterseniz (yine Yönetici PowerShell'de):
+
+```powershell
+npm run service:uninstall
+```
+
 Sunucu farklı bir makinede/adreste çalışacaksa, derlemeyi
 `flutter build windows --dart-define=API_BASE_URL=http://<sunucu-ip>:5000`
 ile yeniden almak gerekir (CI'daki workflow dosyasına bu parametre
