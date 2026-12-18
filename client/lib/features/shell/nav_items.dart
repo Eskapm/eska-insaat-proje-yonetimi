@@ -13,7 +13,7 @@ class NavItem {
 }
 
 const navItems = <NavItem>[
-  NavItem('Ana Sayfa', Icons.home_rounded, sectionLabel: 'Menü', customerModuleKey: '_always'),
+  NavItem('Ana Sayfa', Icons.home_rounded, customerModuleKey: '_always'),
   NavItem('Projeler', Icons.apartment_rounded, customerModuleKey: '_always'),
   NavItem('Gelir/Gider', Icons.swap_horiz_rounded),
   NavItem('Puantaj', Icons.fact_check_rounded, customerModuleKey: 'puantaj'),
@@ -31,7 +31,7 @@ const navItems = <NavItem>[
   NavItem('Abonelik Planları', Icons.credit_card_rounded),
   NavItem('Aboneliğim', Icons.workspace_premium_rounded),
   NavItem('Takım Yönetimi', Icons.groups_rounded),
-  NavItem('Yönetim Paneli', Icons.admin_panel_settings_rounded, sectionLabel: 'Yönetim'),
+  NavItem('Yönetim Paneli', Icons.admin_panel_settings_rounded),
 ];
 
 /// Giriş yapan kullanıcının rolüne göre görünür olması gereken menü öğeleri.

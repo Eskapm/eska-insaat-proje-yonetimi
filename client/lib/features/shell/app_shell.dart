@@ -130,36 +130,43 @@ class _TopHeaderBar extends StatelessWidget {
     final themeController = context.watch<ThemeController>();
     final isDark = themeController.mode == ThemeMode.dark;
 
+    // Tema karanlık olsa da logo her zaman net görünsün diye bu şerit
+    // temadan bağımsız sabit açık (gri/beyaz) tonda tutulur; bu yüzden
+    // üzerindeki ikon/yazı renkleri de sabit koyu tonda tutulur.
+    const foreground = Color(0xFF111827);
     return Container(
       height: 64,
       padding: const EdgeInsets.symmetric(horizontal: 16),
-      color: Theme.of(context).scaffoldBackgroundColor,
-      child: Row(
-        children: [
-          IconButton(
-            tooltip: 'Menüyü göster/gizle',
-            icon: const Icon(Icons.view_sidebar_outlined),
-            onPressed: onToggleSidebar,
-          ),
-          const SizedBox(width: 4),
-          Image.asset('assets/images/eska_logo.png', height: 26),
-          const SizedBox(width: 10),
-          Text(
-            'İnşaat Proje Yönetim Sistemi',
-            style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
-          ),
-          const Spacer(),
-          IconButton(
-            tooltip: isDark ? 'Aydınlık temaya geç' : 'Karanlık temaya geç',
-            icon: Icon(isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
-            onPressed: () => context.read<ThemeController>().toggle(),
-          ),
-          IconButton(
-            tooltip: 'Çıkış yap',
-            icon: const Icon(Icons.logout_rounded),
-            onPressed: () => context.read<AuthState>().logout(),
-          ),
-        ],
+      color: const Color(0xFFF3F4F6),
+      child: IconTheme.merge(
+        data: const IconThemeData(color: foreground),
+        child: Row(
+          children: [
+            IconButton(
+              tooltip: 'Menüyü göster/gizle',
+              icon: const Icon(Icons.view_sidebar_outlined),
+              onPressed: onToggleSidebar,
+            ),
+            const SizedBox(width: 4),
+            Image.asset('assets/images/eska_logo.png', height: 26),
+            const SizedBox(width: 10),
+            const Text(
+              'İnşaat Proje Yönetim Sistemi',
+              style: TextStyle(fontWeight: FontWeight.w600, color: foreground),
+            ),
+            const Spacer(),
+            IconButton(
+              tooltip: isDark ? 'Aydınlık temaya geç' : 'Karanlık temaya geç',
+              icon: Icon(isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
+              onPressed: () => context.read<ThemeController>().toggle(),
+            ),
+            IconButton(
+              tooltip: 'Çıkış yap',
+              icon: const Icon(Icons.logout_rounded),
+              onPressed: () => context.read<AuthState>().logout(),
+            ),
+          ],
+        ),
       ),
     );
   }
