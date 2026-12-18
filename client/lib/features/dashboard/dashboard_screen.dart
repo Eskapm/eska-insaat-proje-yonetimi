@@ -5,6 +5,10 @@ import 'package:provider/provider.dart';
 import '../../core/api/api_client.dart';
 import '../../core/models/project.dart';
 import '../../core/models/transaction.dart';
+import '../../core/state/active_project_state.dart';
+import '../projects/project_form_dialog.dart';
+import '../projects/project_repository.dart';
+import '../transactions/transaction_repository.dart';
 
 class _DashboardData {
   _DashboardData(this.projects, this.transactions);
@@ -20,8 +24,12 @@ class DashboardScreen extends StatefulWidget {
 }
 
 class _DashboardScreenState extends State<DashboardScreen> {
+  late final ProjectRepository _projectRepo = ProjectRepository(context.read<ApiClient>());
+  late final TransactionRepository _transactionRepo = TransactionRepository(context.read<ApiClient>());
+
   late Future<_DashboardData> _future;
   final _currency = NumberFormat.currency(locale: 'tr_TR', symbol: '₺', decimalDigits: 0);
+  final _dateFormat = DateFormat('dd.MM.yyyy');
 
   @override
   void initState() {
@@ -30,123 +38,457 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<_DashboardData> _load() async {
-    final api = context.read<ApiClient>();
-    final projectsData = await api.get('/api/projects') as List;
-    final transactionsData = await api.get('/api/transactions') as List;
-    return _DashboardData(
-      projectsData.map((e) => Project.fromJson(e as Map<String, dynamic>)).toList(),
-      transactionsData.map((e) => AppTransaction.fromJson(e as Map<String, dynamic>)).toList(),
+    final results = await Future.wait([
+      _projectRepo.list(),
+      _transactionRepo.list(),
+    ]);
+    return _DashboardData(results[0] as List<Project>, results[1] as List<AppTransaction>);
+  }
+
+  void _reload() => setState(() => _future = _load());
+
+  Future<void> _createProject() async {
+    final result = await showProjectFormDialog(context);
+    if (result == null) return;
+    try {
+      await _projectRepo.create(result);
+      _reload();
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
+  Future<void> _editProject(Project project) async {
+    final result = await showProjectFormDialog(context, existing: project);
+    if (result == null) return;
+    try {
+      await _projectRepo.update(project.id, result);
+      _reload();
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
+  Future<void> _deleteProject(Project project) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Projeyi Sil'),
+        content: Text('"${project.name}" projesini silmek istediğinizden emin misiniz? Bu işlem geri alınamaz.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('İptal')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Sil'),
+          ),
+        ],
+      ),
     );
+    if (confirmed != true) return;
+    try {
+      await _projectRepo.delete(project.id);
+      if (!mounted) return;
+      final activeProject = context.read<ActiveProjectState>();
+      if (activeProject.activeProjectId == project.id) {
+        await activeProject.setActiveProjectId(null);
+      }
+      _reload();
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
+  void _printSummary() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Yazdırma özelliği yakında eklenecek')),
+    );
+  }
+
+  Color _statusColor(String status) {
+    switch (status) {
+      case 'Devam Ediyor':
+        return const Color(0xFF2563EB);
+      case 'Tamamlandı':
+        return const Color(0xFF16A34A);
+      case 'Askıda':
+        return const Color(0xFFDC2626);
+      default:
+        return const Color(0xFF6B7280);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Gösterge Paneli')),
-      body: FutureBuilder<_DashboardData>(
-        future: _future,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (snapshot.hasError) {
-            final message = snapshot.error is ApiException
-                ? (snapshot.error as ApiException).message
-                : 'Veriler yüklenirken hata oluştu';
-            return Center(child: Text(message));
-          }
+    final activeProjectState = context.watch<ActiveProjectState>();
 
-          final data = snapshot.data!;
-          final activeProjects = data.projects.where((p) => p.status == 'Devam Ediyor').length;
-          final income = data.transactions
-              .where((t) => t.type == 'Gelir')
-              .fold<double>(0, (sum, t) => sum + (double.tryParse(t.amount) ?? 0));
-          final expense = data.transactions
-              .where((t) => t.type == 'Gider')
-              .fold<double>(0, (sum, t) => sum + (double.tryParse(t.amount) ?? 0));
+    return FutureBuilder<_DashboardData>(
+      future: _future,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (snapshot.hasError) {
+          final message = snapshot.error is ApiException
+              ? (snapshot.error as ApiException).message
+              : 'Veriler yüklenirken hata oluştu';
+          return Center(child: Text(message));
+        }
 
-          return SingleChildScrollView(
+        final data = snapshot.data!;
+        Project? activeProject;
+        for (final p in data.projects) {
+          if (p.id == activeProjectState.activeProjectId) {
+            activeProject = p;
+            break;
+          }
+        }
+
+        final activeProjects = data.projects.where((p) => p.status == 'Devam Ediyor').length;
+        final completedProjects = data.projects.where((p) => p.status == 'Tamamlandı').length;
+
+        final recentProjects = [...data.projects]
+          ..sort((a, b) => (b.createdAt ?? DateTime(0)).compareTo(a.createdAt ?? DateTime(0)));
+        final topProjects = recentProjects.take(6).toList();
+
+        final recentTransactions = [...data.transactions]
+          ..sort((a, b) => b.date.compareTo(a.date));
+        final topTransactions = recentTransactions.take(10).toList();
+
+        return DefaultTabController(
+          length: 2,
+          child: SingleChildScrollView(
             padding: const EdgeInsets.all(20),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Card(
+                  color: const Color(0xFF2563EB).withValues(alpha: 0.05),
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(Icons.apartment_rounded, color: Color(0xFF2563EB), size: 26),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('Aktif Proje', style: TextStyle(fontSize: 13, color: Colors.grey[600])),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    activeProject?.name ?? 'Proje seçilmedi',
+                                    style: TextStyle(
+                                      fontSize: 17,
+                                      fontWeight: activeProject != null ? FontWeight.w600 : FontWeight.w500,
+                                      color: activeProject != null ? null : Colors.grey[600],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            SizedBox(
+                              width: 260,
+                              child: DropdownButtonFormField<String>(
+                                initialValue: activeProjectState.activeProjectId,
+                                isExpanded: true,
+                                hint: const Text('Proje seçin'),
+                                decoration: const InputDecoration(isDense: true),
+                                items: data.projects
+                                    .map((p) => DropdownMenuItem(value: p.id, child: Text('${p.name} (${p.status})', overflow: TextOverflow.ellipsis)))
+                                    .toList(),
+                                onChanged: (value) => activeProjectState.setActiveProjectId(value),
+                              ),
+                            ),
+                            if (activeProject != null)
+                              IconButton(
+                                tooltip: 'Seçimi temizle',
+                                icon: const Icon(Icons.close_rounded),
+                                onPressed: () => activeProjectState.setActiveProjectId(null),
+                              ),
+                          ],
+                        ),
+                        if (activeProject != null) ...[
+                          const SizedBox(height: 10),
+                          Text(
+                            'Tüm modüllerde (Gelir/Gider, Şantiye Defteri, Hakediş) bu proje otomatik olarak seçili olacak.',
+                            style: TextStyle(fontSize: 12.5, color: Colors.grey[600]),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 24),
                 Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   spacing: 16,
-                  runSpacing: 16,
+                  runSpacing: 12,
                   children: [
-                    _StatCard(
-                      label: 'Toplam Proje',
-                      value: '${data.projects.length}',
-                      icon: Icons.apartment_rounded,
-                      color: const Color(0xFF2563EB),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('Ana Sayfa', style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 4),
+                        Text('Proje genel görünümü ve özet bilgiler', style: TextStyle(color: Colors.grey[600])),
+                      ],
                     ),
-                    _StatCard(
-                      label: 'Devam Eden',
-                      value: '$activeProjects',
-                      icon: Icons.timelapse_rounded,
-                      color: const Color(0xFFF59E0B),
-                    ),
-                    _StatCard(
-                      label: 'Toplam Gelir',
-                      value: _currency.format(income),
-                      icon: Icons.trending_up_rounded,
-                      color: const Color(0xFF16A34A),
-                    ),
-                    _StatCard(
-                      label: 'Toplam Gider',
-                      value: _currency.format(expense),
-                      icon: Icons.trending_down_rounded,
-                      color: const Color(0xFFDC2626),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: _printSummary,
+                          icon: const Icon(Icons.print_outlined, size: 18),
+                          label: const Text('Yazdır'),
+                        ),
+                        const SizedBox(width: 10),
+                        FilledButton.icon(
+                          onPressed: _createProject,
+                          icon: const Icon(Icons.add, size: 18),
+                          label: const Text('Yeni Proje'),
+                        ),
+                      ],
                     ),
                   ],
                 ),
+                const SizedBox(height: 24),
+                SizedBox(
+                  width: 260,
+                  child: Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(18),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF2563EB).withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            alignment: Alignment.center,
+                            child: const Icon(Icons.folder_copy_rounded, color: Color(0xFF2563EB), size: 22),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text('Toplam Proje', style: TextStyle(color: Colors.grey[600], fontSize: 12.5)),
+                                const SizedBox(height: 2),
+                                Text('${data.projects.length}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 20)),
+                                const SizedBox(height: 2),
+                                Text(
+                                  'Aktif: $activeProjects, Tamamlanan: $completedProjects',
+                                  style: TextStyle(color: Colors.grey[500], fontSize: 11.5),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 28),
+                const TabBar(
+                  isScrollable: true,
+                  tabAlignment: TabAlignment.start,
+                  tabs: [
+                    Tab(text: 'Son Eklenen Projeler'),
+                    Tab(text: 'Son İşlemler'),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                SizedBox(
+                  height: 520,
+                  child: TabBarView(
+                    children: [
+                      _RecentProjectsPanel(
+                        projects: topProjects,
+                        statusColor: _statusColor,
+                        onEdit: _editProject,
+                        onDelete: _deleteProject,
+                      ),
+                      _RecentTransactionsPanel(
+                        transactions: topTransactions,
+                        currency: _currency,
+                        dateFormat: _dateFormat,
+                      ),
+                    ],
+                  ),
+                ),
               ],
             ),
-          );
-        },
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _RecentProjectsPanel extends StatelessWidget {
+  const _RecentProjectsPanel({
+    required this.projects,
+    required this.statusColor,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  final List<Project> projects;
+  final Color Function(String) statusColor;
+  final void Function(Project) onEdit;
+  final void Function(Project) onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Son Eklenen Projeler', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            const SizedBox(height: 12),
+            Expanded(
+              child: projects.isEmpty
+                  ? Center(child: Text('Henüz proje eklenmemiş', style: TextStyle(color: Colors.grey[600])))
+                  : GridView.builder(
+                      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                        maxCrossAxisExtent: 320,
+                        mainAxisExtent: 150,
+                        crossAxisSpacing: 16,
+                        mainAxisSpacing: 16,
+                      ),
+                      itemCount: projects.length,
+                      itemBuilder: (context, index) {
+                        final p = projects[index];
+                        return Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        p.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
+                                      ),
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(Icons.edit_outlined, size: 18),
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: () => onEdit(p),
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: () => onDelete(p),
+                                    ),
+                                  ],
+                                ),
+                                Text(p.location ?? '-', style: TextStyle(color: Colors.grey[600], fontSize: 12.5)),
+                                const Spacer(),
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                    decoration: BoxDecoration(
+                                      color: statusColor(p.status).withValues(alpha: 0.1),
+                                      borderRadius: BorderRadius.circular(20),
+                                    ),
+                                    child: Text(
+                                      p.status,
+                                      style: TextStyle(color: statusColor(p.status), fontSize: 11.5, fontWeight: FontWeight.w600),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
-class _StatCard extends StatelessWidget {
-  const _StatCard({required this.label, required this.value, required this.icon, required this.color});
+class _RecentTransactionsPanel extends StatelessWidget {
+  const _RecentTransactionsPanel({
+    required this.transactions,
+    required this.currency,
+    required this.dateFormat,
+  });
 
-  final String label;
-  final String value;
-  final IconData icon;
-  final Color color;
+  final List<AppTransaction> transactions;
+  final NumberFormat currency;
+  final DateFormat dateFormat;
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: 220,
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(18),
-          child: Row(
-            children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(10)),
-                alignment: Alignment.center,
-                child: Icon(icon, color: color, size: 22),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(label, style: TextStyle(color: Colors.grey[600], fontSize: 12.5)),
-                    const SizedBox(height: 2),
-                    Text(value, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
-                  ],
-                ),
-              ),
-            ],
-          ),
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Son İşlemler', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            const SizedBox(height: 12),
+            Expanded(
+              child: transactions.isEmpty
+                  ? Center(child: Text('Henüz işlem eklenmemiş', style: TextStyle(color: Colors.grey[600])))
+                  : ListView.separated(
+                      itemCount: transactions.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (context, index) {
+                        final t = transactions[index];
+                        final isIncome = t.type == 'Gelir';
+                        final amount = double.tryParse(t.amount) ?? 0;
+                        DateTime? parsedDate;
+                        try {
+                          parsedDate = DateTime.parse(t.date);
+                        } catch (_) {
+                          parsedDate = null;
+                        }
+                        return ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: CircleAvatar(
+                            backgroundColor: (isIncome ? Colors.green : Colors.red).withValues(alpha: 0.1),
+                            child: Icon(
+                              isIncome ? Icons.trending_up_rounded : Icons.trending_down_rounded,
+                              color: isIncome ? Colors.green[700] : Colors.red[700],
+                              size: 20,
+                            ),
+                          ),
+                          title: Text(t.description?.isNotEmpty == true ? t.description! : t.isGrubu),
+                          subtitle: Text(parsedDate != null ? dateFormat.format(parsedDate) : t.date),
+                          trailing: Text(
+                            '${isIncome ? '+' : '-'}${currency.format(amount)}',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              color: isIncome ? Colors.green[700] : Colors.red[700],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
         ),
       ),
     );

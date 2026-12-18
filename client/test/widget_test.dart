@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// path_provider'ın gerçek platform uygulaması widget testlerinde (headless,
 /// D-Bus oturumu olmayan ortamlarda) süresiz asılı kalabiliyor; bu yüzden
@@ -19,6 +20,7 @@ class _FakePathProviderPlatform extends PathProviderPlatform
 void main() {
   setUp(() {
     PathProviderPlatform.instance = _FakePathProviderPlatform();
+    SharedPreferences.setMockInitialValues({});
   });
 
   testWidgets('Login screen shows the expected fields', (tester) async {
@@ -33,10 +35,11 @@ void main() {
         child: const MaterialApp(home: LoginScreen()),
       ),
     );
+    await tester.pumpAndSettle();
 
-    expect(find.text('Eska Yapı'), findsOneWidget);
-    expect(find.widgetWithText(TextFormField, 'Kullanıcı adı'), findsOneWidget);
+    expect(find.text('İnşaat Proje Yönetim Sistemi'), findsOneWidget);
+    expect(find.widgetWithText(TextFormField, 'Kullanıcı Adı'), findsOneWidget);
     expect(find.widgetWithText(TextFormField, 'Şifre'), findsOneWidget);
-    expect(find.text('Giriş Yap'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Giriş Yap'), findsOneWidget);
   });
 }

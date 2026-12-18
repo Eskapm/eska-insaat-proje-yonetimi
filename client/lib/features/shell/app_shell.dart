@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/theme_controller.dart';
 import '../auth/auth_state.dart';
 import '../budget/budget_screen.dart';
 import '../customers/customers_screen.dart';
@@ -27,10 +28,11 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   int _selected = 0;
+  bool _sidebarVisible = true;
 
   Widget _pageFor(int index) {
     switch (navItems[index].label) {
-      case 'Gösterge Paneli':
+      case 'Ana Sayfa':
         return const DashboardScreen();
       case 'Projeler':
         return const ProjectsScreen();
@@ -38,9 +40,9 @@ class _AppShellState extends State<AppShell> {
         return const ProgressPaymentsScreen();
       case 'Müşteriler':
         return const CustomersScreen();
-      case 'Taşeronlar':
+      case 'Taşeron/Tedarikçi':
         return const SubcontractorsScreen();
-      case 'İşlemler':
+      case 'Gelir/Gider':
         return const TransactionsScreen();
       case 'Puantaj':
         return const TimesheetsScreen();
@@ -48,7 +50,7 @@ class _AppShellState extends State<AppShell> {
         return const SiteDiaryScreen();
       case 'Faturalar':
         return const InvoicesScreen();
-      case 'Bütçe':
+      case 'Bütçe & Keşif':
         return const BudgetScreen();
       case 'İş Programı':
         return const TasksScreen();
@@ -71,20 +73,76 @@ class _AppShellState extends State<AppShell> {
       companyLabel: user?.companyName,
     );
 
+    final content = Column(
+      children: [
+        _TopHeaderBar(
+          onToggleSidebar: () => setState(() => _sidebarVisible = !_sidebarVisible),
+        ),
+        const Divider(height: 1),
+        Expanded(child: _pageFor(_selected)),
+      ],
+    );
+
     if (isNarrow) {
       return Scaffold(
-        appBar: AppBar(title: Text(navItems[_selected].label)),
         drawer: Drawer(child: sidebar),
-        body: _pageFor(_selected),
+        body: content,
       );
     }
 
     return Scaffold(
       body: Row(
         children: [
-          SizedBox(width: 260, child: sidebar),
-          const VerticalDivider(width: 1),
-          Expanded(child: _pageFor(_selected)),
+          if (_sidebarVisible) ...[
+            SizedBox(width: 260, child: sidebar),
+            const VerticalDivider(width: 1),
+          ],
+          Expanded(child: content),
+        ],
+      ),
+    );
+  }
+}
+
+class _TopHeaderBar extends StatelessWidget {
+  const _TopHeaderBar({required this.onToggleSidebar});
+
+  final VoidCallback onToggleSidebar;
+
+  @override
+  Widget build(BuildContext context) {
+    final themeController = context.watch<ThemeController>();
+    final isDark = themeController.mode == ThemeMode.dark;
+
+    return Container(
+      height: 64,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      color: Theme.of(context).scaffoldBackgroundColor,
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: 'Menüyü göster/gizle',
+            icon: const Icon(Icons.view_sidebar_outlined),
+            onPressed: onToggleSidebar,
+          ),
+          const SizedBox(width: 4),
+          Image.asset('assets/images/eska_logo.png', height: 26),
+          const SizedBox(width: 10),
+          Text(
+            'İnşaat Proje Yönetim Sistemi',
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+          ),
+          const Spacer(),
+          IconButton(
+            tooltip: isDark ? 'Aydınlık temaya geç' : 'Karanlık temaya geç',
+            icon: Icon(isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
+            onPressed: () => context.read<ThemeController>().toggle(),
+          ),
+          IconButton(
+            tooltip: 'Çıkış yap',
+            icon: const Icon(Icons.logout_rounded),
+            onPressed: () => context.read<AuthState>().logout(),
+          ),
         ],
       ),
     );
@@ -110,28 +168,18 @@ class _Sidebar extends StatelessWidget {
       color: AppTheme.sidebarBg,
       child: Column(
         children: [
-          const SizedBox(height: 24),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: AppTheme.primary,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                alignment: Alignment.center,
-                child: const Text('EY', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-              ),
-              const SizedBox(width: 10),
-              const Text(
-                'Eska Yapı',
-                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18),
-              ),
-            ],
+          const SizedBox(height: 20),
+          Image.asset('assets/images/eska_logo.png', height: 52),
+          const SizedBox(height: 10),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 12),
+            child: Text(
+              'İnşaat Proje Yönetim Sistemi',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w500),
+            ),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 16),
           const Divider(color: Color(0xFF1F2937), height: 1),
           Expanded(
             child: ListView.builder(
@@ -140,7 +188,7 @@ class _Sidebar extends StatelessWidget {
               itemBuilder: (context, index) {
                 final item = navItems[index];
                 final isActive = index == selected;
-                return Padding(
+                final tile = Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
                   child: Material(
                     color: isActive ? AppTheme.sidebarBgActive : Colors.transparent,
@@ -169,6 +217,28 @@ class _Sidebar extends StatelessWidget {
                       ),
                     ),
                   ),
+                );
+
+                if (item.sectionLabel == null) return tile;
+
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (index != 0) const SizedBox(height: 8),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 4, 12, 6),
+                      child: Text(
+                        item.sectionLabel!,
+                        style: const TextStyle(
+                          color: Color(0xFF6B7280),
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.4,
+                        ),
+                      ),
+                    ),
+                    tile,
+                  ],
                 );
               },
             ),
@@ -204,11 +274,6 @@ class _Sidebar extends StatelessWidget {
                         ),
                     ],
                   ),
-                ),
-                IconButton(
-                  tooltip: 'Çıkış yap',
-                  icon: const Icon(Icons.logout, size: 18, color: Color(0xFF9CA3AF)),
-                  onPressed: () => context.read<AuthState>().logout(),
                 ),
               ],
             ),
